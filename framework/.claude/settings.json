@@ -1,4 +1,12 @@
 {
+  "env": {
+    "BASH_DEFAULT_TIMEOUT_MS": "900000",
+    "BASH_MAX_TIMEOUT_MS": "1800000"
+  },
+  "openclaw": {
+    "model": "llama",
+    "model_list": ["llama", "ollama", "local", "openclaw"]
+  },
   "permissions": {
     "allow": [
       "Bash(bash tools/check.sh*)",
@@ -31,6 +39,10 @@
       "Bash(git worktree *)",
       "Bash(git ls-files *)",
       "Bash(git grep *)",
+      "Bash(bash .claude/hooks/session-touched.sh *)",
+      "Bash(bash .claude/hooks/record-watch.sh *)",
+      "Bash(bash .claude/hooks/record-approval.sh *)",
+      "Bash(bash .claude/hooks/guard-openclaw.sh *)",
       "WebSearch",
       "WebFetch"
     ],
