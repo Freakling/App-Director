@@ -49,4 +49,8 @@ Examples:
   - L:  claude-opus-5-5
   - XL: claude-opus-5-5
 - No git remote: never push.
--->
+## OpenClaw
+<!-- OpenClaw reads AGENTS.md and skills/<name>/SKILL.md at workspace root, spawns subagents via sessions_spawn(task=..., cleanup="delete"). Native skills live under framework/skills/ and are installed into skills/ at project root. -->
+- **Read first:** `AGENTS.md` for context, `skills/<name>/SKILL.md` for each native skill.
+- **Spawn subagents:** `sessions_spawn(task=..., cleanup="delete")` for fresh-context reviewers/workers.
+- **Skills location:** `framework/skills/` (installed to `skills/` at project root via `install.sh --tools openclaw`).

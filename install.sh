@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # App Director installer: installs the workflow into an app project, or upgrades it.
 #
-#   bash /path/to/App-Director/install.sh [--force] [project folder]
+#   bash /path/to/App-Director/install.sh [--force] [--tools openclaw] [project folder]
 #
 # The project folder defaults to the current one and must be the root of a git repository
 # (--force skips that check).
+# --tools openclaw: installs framework/skills/* into skills/ at the target project root.
 #
 # - framework/ is framework-owned and is copied on every run. A file you changed locally stays as
 #   it is. If this version changes that file too, the new version is written next to it as
@@ -27,11 +28,15 @@ tab="$(printf '\t')"
 nl='
 '
 
-force=0; target="."
+force=0; target="."; install_tools=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --force) force=1; shift ;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    --tools) shift; case "$1" in
+      openclaw) install_tools=1 ;;
+      *) echo "install: unknown tool: $1" >&2; exit 1 ;;
+    esac; shift ;;
+    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
     *) target="$1"; shift ;;
   esac
 done
@@ -181,6 +186,32 @@ done <<EOF
 $(list_files "$src/project")
 EOF
 copy_list "$src/project" "$dest" "$tmp/seeds"
+
+# --- OpenClaw tools: install skills from framework/skills/* into skills/ ------------------------
+if [ "$install_tools" -eq 1 ]; then
+  if [ ! -d "$src/framework/skills" ]; then
+    echo "install: --tools openclaw requires framework/skills/" >&2
+    exit 1
+  fi
+  dest_skills="$dest/skills"
+  if [ -d "$dest_skills" ]; then
+    echo "install: OpenClaw skills already exist in $dest_skills" >&2
+  else
+    mkdir -p "$dest_skills"
+    echo "install: creating $dest_skills/"
+  fi
+  for skill_dir in "$src/framework/skills"/*/; do
+    [ -d "$skill_dir" ] || continue
+    skill_name=$(basename "$skill_dir")
+    skill_file="$skill_dir/SKILL.md"
+    if [ -f "$skill_file" ]; then
+      mkdir -p "$dest_skills/$skill_name"
+      cp "$skill_file" "$dest_skills/$skill_name/SKILL.md"
+      echo "install: copied $skill_name/SKILL.md"
+    fi
+  done
+  echo "install: OpenClaw skills installed to $dest_skills/"
+fi
 
 # Scripts must be executable.
 set --

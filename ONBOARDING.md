@@ -137,6 +137,26 @@ Fill in `tools/check.cfg`:
 - `[data] dirs`: space-separated list of data-layer folders (e.g. `src/api src/repositories src/storage`).
 - `[scan] skip`: third-party folders, generated code (e.g. `node_modules dist build .dart_tool`).
 - `[security] every`: how many built items after the last security assessment `/next-task` proposes the next one (`.app-director/procedures/security.md`); the seed says 10. The human can decline a proposal. Leave it unless the human wants assessments proposed more or less often. An assessment also runs before a release when something was built since the last report, or when there is none yet.
+
+## OpenClaw support
+
+OpenClaw runs natively in App Director projects with these primitives:
+
+- **Context:** `AGENTS.md` at project root provides workspace context.
+- **Skills:** Native skills live under `skills/<name>/SKILL.md` (not `.claude/skills/`).
+- **Subagents:** Spawn isolated subagents with `sessions_spawn(task=..., cleanup="delete")`.
+- **Install:** `bash install.sh --tools openclaw` installs `framework/skills/*` into `skills/` at project root.
+
+### For builders
+- Read `AGENTS.md` first for context and `skills/<name>/SKILL.md` for each native skill.
+- Spawn fresh-context workers: `sessions_spawn(task=your-task-prompt, cleanup="delete")`.
+- Skills are additive only; no modifications to `.claude/`.
+
+### For reviewers
+- Audit `AGENTS.md` for OpenClaw sections.
+- Verify skills exist under `skills/` with valid YAML frontmatter (`name:` and `description:`).
+- Confirm no destructive changes to `.claude/` hooks or skills.
+
 - `[records] bugs`: ask once which bugs you may file as `todo` without the human's approval (`.app-director/rules.md` › Doing the work, the bugs rule). `cited` (recommended): a bug that names the brief heading or the confirmed story whose behaviour it restores; any other bug is `proposed`. `all`: every bug you file. `none`: no bug, so every one is `proposed`. Write the answer to `[records] bugs`; changing it later needs the human's approval.
 - `[stories] every`: how many built items after the last validation of the user stories `/next-task` proposes the next one (`.app-director/procedures/design.md` › Validate the stories); the seed says 10. The human can decline a proposal. Leave it unless the human wants the stories validated more or less often.
 
