@@ -170,7 +170,9 @@ your-app/
 ├── .claude/settings.json       permissions, hooks, timeouts
 │
 │  App Director's, OpenClaw adapter: updated on upgrade
-└── .agents/skills/             the same skills, copied from the Claude Code adapter by the installer
+├── .agents/skills/             the same skills, copied from the Claude Code adapter by the installer
+└── .openclaw/plugin/           gives sessions in the project the rules and runs the same guards; you install it
+                                into OpenClaw: `openclaw plugins install ./.openclaw/plugin`
 ```
 An app gets the adapters you choose: `install.sh --tools claude` (the default), `openclaw`, `claude,openclaw`, or `none` for the core only.
 

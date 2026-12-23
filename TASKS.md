@@ -4,9 +4,16 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T61 · B9 · R1
+**Next IDs:** T62 · B9 · R1
 
 ## Queue
+
+### T61 · The OpenClaw plugin loads the rules and runs the guards · done · L · agent
+- Depends on: T60
+- Touches: framework/.openclaw/plugin/, install.sh, tests/openclaw-plugin.mjs, selftest.sh, README.md, CLAUDE.md, CHANGELOG.md
+- Done when: a session gets the app's `AGENTS.md`, the rules and the skill triggers (test) · a call the guard scripts refuse is refused in OpenClaw, also inside a subagent, and a guard that can't run blocks the call (test) · the plugin acts only for agents whose `cwd`, or workspace without one, is an App Director project (test)
+- Source: Director-Driven-Development T356
+- Brief: -
 
 ### T60 · The installer takes the assistants to install for, OpenClaw among them · done · M · agent
 - Touches: install.sh, selftest.sh, ONBOARDING.md, README.md, CLAUDE.md, CHANGELOG.md

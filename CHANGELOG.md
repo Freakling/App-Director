@@ -6,6 +6,8 @@ Each entry lists what changed. **Upgrade steps** at the end of an entry cover bo
 
 - **You choose which assistants App Director installs for.** `install.sh --tools` takes `claude` (the default), `openclaw`, both with a comma between them, or `none` for the tool-neutral core only. For OpenClaw it copies the skills to `.agents/skills`, where OpenClaw finds them in the agent's working folder; they are the Claude Code skills, copied at each install, so there is one source to keep. The manifest records the choice, and an upgrade keeps it. Running the installer with another choice removes the adapter you no longer use, except files you changed.
   - **Upgrade steps:** none; an app installed before this keeps the Claude Code adapter. To add OpenClaw, run `install.sh --tools claude,openclaw`.
+- **App Director's rules and guards work in OpenClaw.** The installer adds a plugin in `.openclaw/plugin`. You install it into OpenClaw with `openclaw plugins install ./.openclaw/plugin`, which copies it out of the project, away from the files a session edits. For an agent whose `cwd` (or workspace, when it has no `cwd`) is an App Director project, it gives each session `AGENTS.md`, the rules and when to use each skill, and runs the same guard scripts as Claude Code on commands and file changes, in subagents too. A guard that can't run blocks the call. It also refuses reading credential files, typing into a running command or your terminal, scheduled commands, sessions started outside the project, and changes to OpenClaw's own setup. Other agents aren't affected.
+  - **Upgrade steps:** install the plugin again after an upgrade that changes it.
 
 ## 1.16.4 (2026-12-23)
 

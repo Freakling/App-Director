@@ -1512,6 +1512,22 @@ claw_app="$work/tools-claw"; new_repo "$claw_app"
 out="$(bash "$src/install.sh" --tools=openclaw "$claw_app" 2>&1)"; expect_status "installs for OpenClaw alone" 0 $? "$out"
 [ ! -e "$claw_app/.claude" ] && [ ! -e "$claw_app/CLAUDE.md" ] && [ -f "$claw_app/.agents/skills/next-task/SKILL.md" ] && [ -f "$claw_app/AGENTS.md" ] \
   && ok "OpenClaw alone gets the core and its skills, and no Claude files" || bad "OpenClaw alone gets the core and its skills, and no Claude files" "$(ls -A "$claw_app")"
+_guards_same=1
+for _g in guard-commands.sh guard-protected.sh record-paths.sh; do
+  cmp -s "$src/framework/.claude/hooks/$_g" "$claw_app/.openclaw/plugin/guards/$_g" || _guards_same=0
+done
+[ "$_guards_same" -eq 1 ] && [ ! -e "$src/framework/.openclaw/plugin/guards" ] && ok "the OpenClaw plugin gets copies of the guards, which have one source" \
+  || bad "the OpenClaw plugin gets copies of the guards, which have one source" "$(ls -R "$claw_app/.openclaw" 2>&1)"
+if command -v node >/dev/null 2>&1; then
+  mkdir -p "$claw_app/director"; mkdir -p "$work/not-a-project"
+  out="$(node "$src/tests/openclaw-plugin.mjs" "$claw_app" "$work/not-a-project" 2>&1)"; _rc=$?
+  printf '%s\n' "$out" | grep '^  ok ' || true
+  _n="$(printf '%s\n' "$out" | grep -c '^  ok ')"; passed=$((passed + _n))
+  [ "$_rc" -eq 0 ] && [ "$_n" -gt 0 ] && ok "the OpenClaw plugin loads the rules and runs the guards" \
+    || bad "the OpenClaw plugin loads the rules and runs the guards" "$(printf '%s\n' "$out" | grep -v '^  ok ')"
+else
+  printf '  skip  the OpenClaw plugin (needs Node)\n'
+fi
 core_app="$work/tools-none"; new_repo "$core_app"
 out="$(bash "$src/install.sh" --tools none "$core_app" 2>&1)"; expect_status "installs for no assistant" 0 $? "$out"
 [ ! -e "$core_app/.claude" ] && [ ! -e "$core_app/CLAUDE.md" ] && [ ! -e "$core_app/.agents" ] && [ ! -e "$core_app/.openclaw" ] && [ -f "$core_app/AGENTS.md" ] && [ -x "$core_app/tools/check.sh" ] \
