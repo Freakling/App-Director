@@ -167,8 +167,13 @@ your-app/
 │                               recording one; blocks risky git commands; says at session start when the
 │                               project is behind the latest release, and lists the processes
 │                               an ended session left behind
-└── .claude/settings.json       permissions, hooks, timeouts
+├── .claude/settings.json       permissions, hooks, timeouts
+│
+│  App Director's, OpenClaw adapter: updated on upgrade
+└── .agents/skills/             the same skills, copied from the Claude Code adapter by the installer
 ```
+An app gets the adapters you choose: `install.sh --tools claude` (the default), `openclaw`, `claude,openclaw`, or `none` for the core only.
+
 Machine-local and gitignored: `.app-director/state/` (check cache) and `.claude/settings.local.json`.
 
 ### The rules, briefly
@@ -220,7 +225,7 @@ It exits 0 on pass, 1 on fail, and 3 when it can't run. It records each result w
 |---|---|
 | `ONBOARDING.md` | what the assistant follows to install or upgrade |
 | `install.sh` | copies files deterministically, keeps your edits, writes a manifest |
-| `framework/` | installed into each app: the tool-neutral core, plus `.claude/` for Claude Code |
+| `framework/` | installed into each app: the tool-neutral core, plus `.claude/` for Claude Code, whose skills the installer also copies for OpenClaw |
 | `project/` | seeds for the app's own files, copied only when missing |
 | `examples/todo-web/` | minimal worked example (no compiler required); used by `selftest.sh` |
 | `examples/scenarios.md` | prompts that verify workflow behaviour after framework changes |

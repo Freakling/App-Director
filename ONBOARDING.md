@@ -15,7 +15,8 @@ The human makes every design and ownership decision; you gather, propose and wri
    - **upgrade:** `.app-director/manifest` exists.
    - **existing app:** source code and config files exist, without App Director.
    - **fresh start:** an empty folder, or a folder with only an init commit.
-5. **Upgrade mode:** tell the human the version being upgraded from and to, then summarise in one sentence each what the relevant changelog entries change. Then ask:
+5. **Assistant adapters.** For a first install, ask which assistants will work on the app: `claude` (Claude Code, the default), `openclaw`, both, or `none` for only other assistants; the core works through `AGENTS.md`. An upgrade keeps the earlier choice.
+6. **Upgrade mode:** tell the human the version being upgraded from and to, then summarise in one sentence each what the relevant changelog entries change. Then ask:
 
    > **Fast or full upgrade?**
    > - **Fast** (default for routine upgrades): applies the changelog steps, which cover both framework files and any app-owned file updates. Takes a few minutes.
@@ -32,7 +33,7 @@ The human makes every design and ownership decision; you gather, propose and wri
 
 ## 2. Install the files
 
-Run `bash "$ADIR/install.sh" .`. Then read its report.
+Run `bash "$ADIR/install.sh" --tools <claude|openclaw|claude,openclaw|none> .` for a first install. For an upgrade, run `bash "$ADIR/install.sh" .` without `--tools`. Then read its report.
 
 - **`CONFLICTS`** (`<file>.adir-new`) mean the project already had its own version of a framework file. Show the human the difference and ask which to keep, or help them merge. Delete each `.adir-new` file once it's resolved.
 - **"project files kept"** means the project already had that file. In that case, bring each one into the shape of `$ADIR/project/<same file>`:
@@ -194,7 +195,7 @@ If the flows aren't decided yet, leave the placeholders and add an agent item "F
 4. List every file created, changed or deleted (`git status`).
 5. **Commit it all in one commit, after the human approves.**
    - Stage the files: `git add` only the files created or changed.
-   - Mark scripts executable: `git add --chmod=+x -- tools/*.sh .githooks/pre-commit .githooks/pre-push .githooks/commit-msg .claude/hooks/*.sh`.
+   - Mark scripts executable: `git add --chmod=+x -- tools/*.sh .githooks/pre-commit .githooks/pre-push .githooks/commit-msg`, plus `.claude/hooks/*.sh` (there with the Claude Code adapter only).
    - Use the message `chore: install App Director <version>` (or `upgrade to`).
 6. **The pre-commit hook.**
    - If the check passes, run `bash tools/setup-clone.sh`, which installs it, the pre-push hook and the commit-msg hook.

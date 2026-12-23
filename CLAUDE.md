@@ -4,7 +4,7 @@ This repository is App Director, the workflow installed into small apps. It is n
 
 - **Templates, not instructions.** `framework/` and `project/` are templates. The rules, procedures, skills and settings in them are the product being edited here (instructions for apps, not for this repository). Do not follow them while working on the framework.
 - **What's where.**
-  - `framework/` holds files installed into apps and replaced on upgrade: the tool-neutral core (`.app-director/`, `tools/`, `.githooks/`) plus the Claude Code adapter (`.claude/`).
+  - `framework/` holds files installed into apps and replaced on upgrade: the tool-neutral core (`.app-director/`, `tools/`, `.githooks/`) plus the Claude Code adapter (`.claude/`). The skills live only in `framework/.claude/skills`; the installer copies them to `.agents/skills` in an app that uses OpenClaw.
   - `project/` holds seeds, copied once and then owned by the app.
   - `TASKS.md` at the root is this framework's own work queue (item format: `framework/.app-director/tasks.md`); `project/TASKS.md` is the template for apps, not this queue.
 - **One place per rule.** Rules live in `framework/.app-director/rules.md`. Each procedure lives in `framework/.app-director/procedures/`. If you find a rule copied into a second file, delete the copy and link to the original.

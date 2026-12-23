@@ -2,6 +2,11 @@
 
 Each entry lists what changed. **Upgrade steps** at the end of an entry cover both framework fixes and app-owned file updates (AGENTS.md, TASKS.md, product/brief.md), so every project reaches the same capability level after upgrading. Onboarding carries them out; the fast upgrade mode runs only these steps, and the full mode also re-checks everything as if newly installed.
 
+## Unreleased
+
+- **You choose which assistants App Director installs for.** `install.sh --tools` takes `claude` (the default), `openclaw`, both with a comma between them, or `none` for the tool-neutral core only. For OpenClaw it copies the skills to `.agents/skills`, where OpenClaw finds them in the agent's working folder; they are the Claude Code skills, copied at each install, so there is one source to keep. The manifest records the choice, and an upgrade keeps it. Running the installer with another choice removes the adapter you no longer use, except files you changed.
+  - **Upgrade steps:** none; an app installed before this keeps the Claude Code adapter. To add OpenClaw, run `install.sh --tools claude,openclaw`.
+
 ## 1.16.4 (2026-12-23)
 
 - **The framework is 1.16.1 again; 1.16.2 and 1.16.3 are withdrawn.** 1.16.2 shipped with the command guard, the approval hook and the record watch replaced by stubs that do nothing, so in a session on it the hooks no longer stopped a destructive command or a record nobody approved. 1.16.3 had working hooks, but its `VERSION` file was in an encoding the tools can't read, every install added a `skills/` folder, and its `AGENTS.md` seed had a comment that was never closed. This release has the files of 1.16.1, with only the version changed. The OpenClaw support those two releases added is removed.

@@ -1490,6 +1490,52 @@ expect_output "the upgrade reads the old version without the unreleased suffix" 
 expect_no_output "the # source line isn't read as a file" "no longer part of App Director" "$out"
 expect_no_output "the upgrade from an unreleased install closes without the snapshot line" "development snapshot" "$out"
 
+# --tools picks the assistant adapters. OpenClaw's skills are copies of the Claude ones, made by the installer.
+tools_app="$work/tools-both"; new_repo "$tools_app"
+out="$(bash "$src/install.sh" --tools claude,openclaw "$tools_app" 2>&1)"; expect_status "installs for Claude Code and OpenClaw" 0 $? "$out"
+[ -f "$tools_app/.claude/settings.json" ] && [ -f "$tools_app/CLAUDE.md" ] && diff -r "$src/framework/.claude/skills" "$tools_app/.agents/skills" >/dev/null \
+  && ok "both adapters are there, and .agents/skills is the same as the Claude skills" \
+  || bad "both adapters are there, and .agents/skills is the same as the Claude skills" "$out$nl$(diff -r "$src/framework/.claude/skills" "$tools_app/.agents/skills" 2>&1)"
+[ ! -e "$src/framework/.agents/skills" ] && ok "the framework keeps one copy of the skills" \
+  || bad "the framework keeps one copy of the skills" "framework/.agents/skills exists: the installer makes it from framework/.claude/skills"
+grep -q "$(printf '\t').agents/skills/next-task/SKILL.md$" "$tools_app/.app-director/manifest" && grep -qxF '# tools claude openclaw' "$tools_app/.app-director/manifest" \
+  && grep -qxF '/.agents/skills/** text eol=lf' "$tools_app/.gitattributes" \
+  && ok "the manifest records the skills and the choice, and .gitattributes covers them" || bad "the manifest records the skills and the choice, and .gitattributes covers them" "$(head -n 4 "$tools_app/.app-director/manifest")"
+printf 'my own line\n' >> "$tools_app/.agents/skills/prune/SKILL.md"
+rm "$tools_app/.agents/skills/align/SKILL.md"
+out="$(bash "$src/install.sh" "$tools_app" 2>&1)"; expect_status "an upgrade without --tools runs" 0 $? "$out"
+expect_output "it keeps the earlier choice, and puts back only the missing skill" "1 new, 0 updated" "$out"
+grep -q 'my own line' "$tools_app/.agents/skills/prune/SKILL.md" && cmp -s "$src/framework/.claude/skills/align/SKILL.md" "$tools_app/.agents/skills/align/SKILL.md" \
+  && ok "and a skill the app changed stays as it is" || bad "and a skill the app changed stays as it is" "$out"
+
+claw_app="$work/tools-claw"; new_repo "$claw_app"
+out="$(bash "$src/install.sh" --tools=openclaw "$claw_app" 2>&1)"; expect_status "installs for OpenClaw alone" 0 $? "$out"
+[ ! -e "$claw_app/.claude" ] && [ ! -e "$claw_app/CLAUDE.md" ] && [ -f "$claw_app/.agents/skills/next-task/SKILL.md" ] && [ -f "$claw_app/AGENTS.md" ] \
+  && ok "OpenClaw alone gets the core and its skills, and no Claude files" || bad "OpenClaw alone gets the core and its skills, and no Claude files" "$(ls -A "$claw_app")"
+core_app="$work/tools-none"; new_repo "$core_app"
+out="$(bash "$src/install.sh" --tools none "$core_app" 2>&1)"; expect_status "installs for no assistant" 0 $? "$out"
+[ ! -e "$core_app/.claude" ] && [ ! -e "$core_app/CLAUDE.md" ] && [ ! -e "$core_app/.agents" ] && [ ! -e "$core_app/.openclaw" ] && [ -f "$core_app/AGENTS.md" ] && [ -x "$core_app/tools/check.sh" ] \
+  && ok "--tools none installs the tool-neutral core only" || bad "--tools none installs the tool-neutral core only" "$(ls -A "$core_app")"
+plain_app="$work/tools-default"; new_repo "$plain_app"
+out="$(bash "$src/install.sh" "$plain_app" 2>&1)"
+[ -f "$plain_app/.claude/settings.json" ] && [ -f "$plain_app/CLAUDE.md" ] && [ ! -e "$plain_app/.agents" ] \
+  && ok "without --tools a new app gets the Claude Code adapter only" || bad "without --tools a new app gets the Claude Code adapter only" "$out"
+
+# An app from before --tools has no # tools line: it keeps the Claude adapter. Changing the choice removes
+# the adapter that isn't chosen any more, except a file the app changed.
+grep -v '^# tools ' "$plain_app/.app-director/manifest" > "$work/manifest-old" && cp "$work/manifest-old" "$plain_app/.app-director/manifest"
+out="$(bash "$src/install.sh" "$plain_app" 2>&1)"
+expect_output "an app from before --tools keeps the Claude adapter" "0 new, 0 updated" "$out"
+printf '# mine\n' >> "$plain_app/.claude/hooks/release-check.sh"
+out="$(bash "$src/install.sh" --tools openclaw "$plain_app" 2>&1)"; expect_status "changes the choice" 0 $? "$out"
+[ ! -e "$plain_app/.claude/settings.json" ] && [ -f "$plain_app/.claude/hooks/release-check.sh" ] && [ -f "$plain_app/.agents/skills/design/SKILL.md" ] \
+  && ok "the old adapter goes, apart from the file the app changed, and the new one arrives" \
+  || bad "the old adapter goes, apart from the file the app changed, and the new one arrives" "$out"
+out="$(bash "$src/install.sh" --tools codex "$core_app" 2>&1)"; expect_status "refuses an unknown tool" 1 $? "$out"
+expect_output "and names the ones it knows" "known: claude openclaw, none" "$out"
+out="$(bash "$src/install.sh" --tools none,claude "$core_app" 2>&1)"; expect_status "refuses none beside a tool" 1 $? "$out"
+out="$(cd "$core_app" && bash "$src/install.sh" --tools 2>&1)"; expect_status "refuses --tools without a value" 1 $? "$out"
+
 # Refuses a folder that isn't the repository root.
 mkdir -p "$snap_app/sub"
 out="$(bash "$src/install.sh" "$snap_app/sub" 2>&1)"

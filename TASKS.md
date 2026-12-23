@@ -4,9 +4,15 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T60 · B9 · R1
+**Next IDs:** T61 · B9 · R1
 
 ## Queue
+
+### T60 · The installer takes the assistants to install for, OpenClaw among them · done · M · agent
+- Touches: install.sh, selftest.sh, ONBOARDING.md, README.md, CLAUDE.md, CHANGELOG.md
+- Done when: `install.sh --tools` takes `claude`, `openclaw`, both or `none`, installs only the chosen adapters, and an upgrade keeps the choice (test) · the selftest fails when a skill under `.agents/skills` differs from its Claude source, or the framework holds a second copy (test)
+- Source: Director-Driven-Development T355
+- Brief: -
 
 ### B8 · A push of main from a prototype worktree runs no check · done · S · agent · low
 - Touches: framework/.githooks/pre-push, framework/tools/prototype.sh, framework/.app-director/procedures/prototype.md, README.md, selftest.sh, CHANGELOG.md, TASKS.md
