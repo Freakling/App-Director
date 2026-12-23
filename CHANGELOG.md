@@ -2,9 +2,15 @@
 
 Each entry lists what changed. **Upgrade steps** at the end of an entry cover both framework fixes and app-owned file updates (AGENTS.md, TASKS.md, product/brief.md), so every project reaches the same capability level after upgrading. Onboarding carries them out; the fast upgrade mode runs only these steps, and the full mode also re-checks everything as if newly installed.
 
-## 1.16.3 (2026-12-21)
+## 1.16.4 (2026-12-23)
 
-- Bump VERSION to 1.16.3
+- **The framework is 1.16.1 again; 1.16.2 and 1.16.3 are withdrawn.** 1.16.2 shipped with the command guard, the approval hook and the record watch replaced by stubs that do nothing, so in a session on it the hooks no longer stopped a destructive command or a record nobody approved. 1.16.3 had working hooks, but its `VERSION` file was in an encoding the tools can't read, every install added a `skills/` folder, and its `AGENTS.md` seed had a comment that was never closed. This release has the files of 1.16.1, with only the version changed. The OpenClaw support those two releases added is removed.
+  - **Upgrade steps:** from 1.16.1 or older, none for this entry. From 1.16.2 or 1.16.3, the installer restores the hooks and the settings and deletes the framework files those releases added; then:
+    1. If the installer wrote `.claude/settings.json.adir-new`, merge it, and check that `hooks` is a top-level key of `.claude/settings.json`, not inside `permissions`: Claude Code runs no hook from there.
+    2. If `AGENTS.md` has an `## OpenClaw` section, remove it. If the comment under `## Project rules` has no closing `-->`, add one on its own line after the comment's last line.
+    3. If the app's `skills/` folder is empty, delete it.
+    4. If the app was on 1.16.2, review what was committed while it was: the command guard, the approval hook and the record watch did nothing.
+    5. Restart the assistant, so the restored hooks load.
 
 ## 1.16.1 (2026-11-14)
 

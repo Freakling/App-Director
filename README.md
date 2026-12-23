@@ -25,7 +25,7 @@ AI writes app code fast. Without structure, that speed goes wrong in familiar wa
 
 ## Install
 
-**Start here: write your product brief.** Before you install, describe your app in your own words in a copy of the [product brief template](https://raw.githubusercontent.com/Freakling/App-Director/v1.16.1/project/product/director-brief.md), saved as `product/director-brief.md` in your app. Fill in what you know and leave the rest blank. Then install: onboarding reads your brief and asks only what you left open.
+**Start here: write your product brief.** Before you install, describe your app in your own words in a copy of the [product brief template](https://raw.githubusercontent.com/Freakling/App-Director/v1.16.4/project/product/director-brief.md), saved as `product/director-brief.md` in your app. Fill in what you know and leave the rest blank. Then install: onboarding reads your brief and asks only what you left open.
 
 > You've read this far, so App Director may be what you're looking for. It's free and open source, and if it helps you build your app, a tip on Ko-fi or a sponsorship on GitHub helps me keep building it. I greatly appreciate your support.
 >
@@ -69,20 +69,6 @@ Either way, onboarding works out whether this is a new app, an existing app or a
 4. ends with one commit for you to approve.
 
 Afterwards, restart Claude Code so the new commands load. Each new clone later needs one command: `bash tools/setup-clone.sh`.
-
-### OpenClaw
-
-**Install into a project:** Clone App-Director (or use `npx skills add` / local clone) and run:
-
-```bash
-bash /path/to/App-Director/install.sh --tools openclaw /path/to/your-app
-```
-
-This installs `AGENTS.md`, `.app-director/`, `tools/check.sh`, and the 12 native OpenClaw workflow skills into `skills/` at the project root.
-
-**Separate OpenClaw workspace setup (optional):** If your OpenClaw agent uses a dedicated workspace outside the Git repo, symlink or junction `<openclaw-workspace>/skills` to `<project-root>/skills` and point your workspace `AGENTS.md` to `<project-root>/AGENTS.md`.
-
-**Upgrading:** OpenClaw workspace skills do not auto-update on their own. To upgrade `.app-director/` and `skills/*/SKILL.md` to a newer release, pull the latest App-Director release and re-run `bash /path/to/App-Director/install.sh --tools openclaw /path/to/your-app`.
 
 ### Upgrade
 
