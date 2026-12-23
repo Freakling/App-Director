@@ -164,7 +164,8 @@ your-app/
 ├── .claude/agents/             builder (builds each item in a fresh context) · reviewer and researcher (read-only)
 ├── .claude/hooks/              runs the fast tier before a turn ends, for a session that changed code;
 │                               records your approval of a summary and blocks the assistant from
-│                               recording one; blocks risky git commands; says at session start when the
+│                               recording one; blocks risky git commands, and asks you before a push to main, a tag, a
+│                               release or a change of git's settings; says at session start when the
 │                               project is behind the latest release, and lists the processes
 │                               an ended session left behind
 ├── .claude/settings.json       permissions, hooks, timeouts

@@ -50,8 +50,20 @@ export function findBash() {
 const GUARDS = ["guard-commands.sh", "guard-protected.sh", "record-paths.sh"];
 const refuse = (reason) => ({ block: true, blockReason: reason });
 
-// Runs one guard script as Claude Code does: the call as JSON on stdin, exit 0 to let it pass. Anything else blocks,
-// a guard that can't run or takes too long included.
+// The guard's "ask" as an OpenClaw approval request. OpenClaw blocks the call on a no, on no answer in time, and when no
+// approval surface is connected.
+function approval(out, call) {
+  if (!out.includes('"permissionDecision":"ask"')) return undefined;
+  const command = String(call.tool_input?.command ?? "").replace(/\s+/g, " ");
+  const why = /"permissionDecisionReason":"([^"]*)"/.exec(out)?.[1] ?? "App Director asks before this command.";
+  return { requireApproval: {
+    title: "App Director: allow this command?", description: `${why.slice(0, 250)} Command: ${command}`.slice(0, 500),
+    severity: "critical", allowedDecisions: ["allow-once", "deny"], timeoutMs: 600000,
+  } };
+}
+
+// Runs one guard script as Claude Code does: the call as JSON on stdin, exit 0 to let it pass, or to ask the human first
+// when it prints that decision. Anything else blocks, a guard that can't run or takes too long included.
 export function runGuard(root, script, call) {
   return new Promise((resolve) => {
     let out = "";
@@ -71,7 +83,7 @@ export function runGuard(root, script, call) {
     child.stderr.on("data", (d) => (out += d));
     child.on("error", (e) => cannot(e.message));
     child.on("close", (code, signal) => {
-      if (code === 0) resolve(undefined);
+      if (code === 0) resolve(approval(out, call));
       else if (code === 2) resolve(refuse(out.trim() || `App Director: blocked by ${script}.`));
       else cannot(signal ? "it took too long" : `exit ${code}: ${out.trim().slice(0, 300)}`);
     });

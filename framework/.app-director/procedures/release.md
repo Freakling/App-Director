@@ -61,5 +61,5 @@ After a web deploy, or when a mobile/desktop build is installed on a test device
 - Report anything that failed, with steps to reproduce. A failed smoke test is a `high` bug.
 
 ## 5. Record
-- Tag the commit: `git tag v<version>` where version follows the project's scheme (e.g. `1.2.0` or `2026.10`). Push the tag when the human asks.
+- Tag the commit: `git tag v<version>` where version follows the project's scheme (e.g. `1.2.0` or `2026.10`). Push the tag when the human asks. The command guard asks the human before each of the two.
 - The `(demo)` outcomes in this release go into the next acceptance check, with a note about the environment they were deployed to.

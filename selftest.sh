@@ -5547,6 +5547,48 @@ fi
 
 }
 
+part_asks() {
+echo "the command guard asks first"
+# The guard's "ask": a push to main, a tag, a release and git's settings. The repository is on main, with a topic branch and a tag.
+local dir="$work/asks" c out bad_cases="" n=0 where
+mkdir -p "$dir/sub" && (cd "$dir" && git init -q -b main && git_q commit -q --allow-empty -m one && git branch topic && git tag v1) >/dev/null 2>&1
+git -C "$dir" worktree add -q "$dir-topic" topic >/dev/null 2>&1
+asks_of() { # asks_of <folder> <command> [tool]: prints ask, pass or the exit code
+  local s="${2//\\/\\\\}" o rc; s="${s//\"/\\\"}"; s="${s//$'\n'/\\n}"
+  o="$(cd "$1" && printf '{"tool_name":"%s","tool_input":{"command":"%s"}}' "${3:-Bash}" "$s" | bash "$src/framework/.claude/hooks/guard-commands.sh" 2>/dev/null)"; rc=$?
+  if [ "$rc" -ne 0 ]; then echo "exit $rc"; elif [[ $o == *'"permissionDecision":"ask"'* ]]; then echo ask; else echo pass; fi
+}
+asks_case() { # asks_case <ask|pass> <folder> <command> [tool]
+  n=$((n + 1)); ( out="$(asks_of "$2" "$3" "${4:-Bash}")"; [ "$out" = "$1" ] || printf '%s, expected %s: %s\n' "$out" "$1" "$3" > "$work/asks-$n" ) &
+  [ $((n % 6)) -ne 0 ] || wait
+}
+for c in 'git push origin main' 'git push origin HEAD:main' 'git push origin topic:refs/heads/main' 'git push' 'git push origin' 'git push -u origin HEAD' \
+  'git push --all' 'git push --tags' 'git push origin v1' 'git push origin tag v1' 'git push origin refs/tags/v1' 'git push origin main 2>&1 | tail -2' \
+  'git status && git push origin main' 'GIT_TRACE=1 git push origin master' 'if true; then git push origin main; fi' 'bash -c "git push origin main"' \
+  'cd sub && git push' 'git switch main && git push' 'cd ../nowhere && git push' \
+  'git tag v2' 'git tag -a v2 -m x' 'git tag -d v1' 'git tag -f v1' 'git -C . tag v2' \
+  'gh release create v2' 'gh release delete v1 --yes' 'gh -R a/b release edit v1' 'gh api -X POST repos/a/b/releases' 'gh api repos/a/b/git/refs -f ref=refs/tags/v2' \
+  'git config user.name x' 'git config --global user.name x' 'git config --unset user.name' 'git config set user.name x' 'git config --add a.b c'; do asks_case ask "$dir" "$c"; done
+for c in 'git push origin topic' 'git push -u origin topic' 'git push origin HEAD:topic' 'git push --dry-run origin main' 'git switch -c new && git push -u origin HEAD' 'git status' \
+  'git tag' 'git tag -l' 'git tag --list "v*"' 'git tag -n' 'git tag --contains HEAD' 'gh release view v1' 'gh release list' 'gh api repos/a/b/releases' 'gh pr list' \
+  'git config user.name' 'git config --get user.name' 'git config --global --get user.name' 'git config -l' 'git config --list --show-origin' 'git config get user.name' 'git config user.name 2>/dev/null' \
+  'git commit -m "git push origin main, then git tag v2"' 'echo git push origin main' 'grep -rn "git tag" .'; do asks_case pass "$dir" "$c"; done
+asks_case pass "$dir-topic" 'git push'
+asks_case pass "$dir" 'cd ../asks-topic && git push'
+asks_case pass "$dir" 'git -C ../asks-topic push'
+asks_case ask "$dir-topic" 'git -C ../asks push'
+asks_case ask "$dir" 'git push origin main' PowerShell
+asks_case ask "$dir" 'git tag v2' PowerShell
+asks_case pass "$dir" 'git push origin topic' PowerShell
+asks_case 'exit 2' "$dir" 'git push --force origin main'
+wait
+bad_cases="$(cat "$work"/asks-[0-9]* 2>/dev/null)"
+[ -z "$bad_cases" ] && ok "the guard asks before a push to main, a tag, a release and a change of git's settings, and not before reading them or pushing another branch ($n cases)" \
+  || bad "the guard asks before a push to main, a tag, a release and a change of git's settings, and not before reading them or pushing another branch" "$bad_cases"
+out="$(cd "$dir" && printf '{"tool_name":"Bash","tool_input":{"command":"git push origin main && git tag v2"}}' | bash "$src/framework/.claude/hooks/guard-commands.sh")"
+expect_output "it names each reason in one answer" '^\{"hookSpecificOutput":\{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"[^"]*push to main; create, move or delete the tag v2\."\}\}$' "$out"
+}
+
 part_security() {
 # --- security assessment --------------------------------------------------------------------------
 echo "security assessment"
@@ -8144,6 +8186,7 @@ gitleaks_setup
 part installer 2b-installer
 part snapshot 2b-snapshot
 part check_ts 2g-check-ts
+part asks 3b-asks
 part security 6-security
 part stories 6b-stories
 part session 4b-session
@@ -8153,13 +8196,13 @@ part main 2-installer
 wait
 passed=0; failed=0
 stopped=""
-for name in framework release orphans main installer snapshot check1 check2 check3 check4 check5 check_ts guard hooks session commit ui_design security stories prototype protospace records approvals; do
+for name in framework release orphans main installer snapshot check1 check2 check3 check4 check5 check_ts guard asks hooks session commit ui_design security stories prototype protospace records approvals; do
   if [ -f "$seg/count-$name" ]; then read -r p f status < "$seg/count-$name"; else p=0; f=1; status="no count"; fi
   passed=$((passed + p)); failed=$((failed + f))
   [ "$status" = 0 ] || { failed=$((failed + 1)); stopped="$stopped$nl  FAIL  the $name part stopped early ($status)"; }
 done
 cat "$seg"/1-framework "$seg"/1b-release "$seg"/1c-orphans "$seg"/2-installer "$seg"/2b-installer "$seg"/2b-snapshot \
-  "$seg"/2c-check1 "$seg"/2d-check2 "$seg"/2e-check3 "$seg"/2f-check4 "$seg"/2f2-check5 "$seg"/2g-check-ts "$seg"/3-guard "$seg"/4a-hooks "$seg"/4b-session "$seg"/4b-precommit \
+  "$seg"/2c-check1 "$seg"/2d-check2 "$seg"/2e-check3 "$seg"/2f-check4 "$seg"/2f2-check5 "$seg"/2g-check-ts "$seg"/3-guard "$seg"/3b-asks "$seg"/4a-hooks "$seg"/4b-session "$seg"/4b-precommit \
   "$seg"/5-ui-design "$seg"/6-security "$seg"/6b-stories "$seg"/7-prototype "$seg"/7b-protospace "$seg"/7c-records "$seg"/7d-approvals
 [ -z "$stopped" ] || printf '%s\n' "${stopped#"$nl"}"
 finish

@@ -75,6 +75,11 @@ cases.forEach(([name, refused, , text], i) => {
   check(name, refused ? r?.block === true && r.blockReason.includes(text) : r === undefined, r ?? "passed");
 });
 
+const asked = await call("exec", { command: "git push origin main" });
+check("a push to main asks the human, once", asked?.requireApproval?.allowedDecisions.join() === "allow-once,deny" && asked.requireApproval.description.includes("push to main")
+  && asked.requireApproval.description.includes("git push origin main") && !asked.block, asked ?? "passed");
+check("a push of another branch doesn't", (await call("exec", { command: "git push origin topic" })) === undefined);
+
 const missing = await runGuard(app, "no-such-guard.sh", { tool_input: {} });
 check("a guard that can't run blocks the call", missing?.block === true && missing.blockReason.includes("couldn't run"), missing ?? "passed");
 check("a patch's paths include a move", patchPaths("*** Update File: a b.txt\n*** Move to: director/c.txt\n").join("|") === "a b.txt|director/c.txt");

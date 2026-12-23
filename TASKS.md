@@ -4,9 +4,16 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T62 · B9 · R1
+**Next IDs:** T63 · B9 · R1
 
 ## Queue
+
+### T62 · Pushes to main, tags, releases and git config ask the human first · done · M · agent
+- Depends on: T61
+- Touches: framework/.claude/hooks/guard-commands.sh, framework/.openclaw/plugin/core.js, framework/.app-director/rules.md, framework/.app-director/procedures/release.md, tests/openclaw-plugin.mjs, selftest.sh, README.md, CHANGELOG.md
+- Done when: the guard asks before each of the four, which Claude Code shows as a permission prompt and OpenClaw as an approval request that runs the command only on a yes (test) · reading git's settings and pushing another branch don't ask because of this rule (test)
+- Source: Director-Driven-Development T357
+- Brief: -
 
 ### T61 · The OpenClaw plugin loads the rules and runs the guards · done · L · agent
 - Depends on: T60

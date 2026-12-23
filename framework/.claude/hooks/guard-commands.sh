@@ -23,6 +23,9 @@
 # (... | xargs git rebase) or after timeout with an option that takes a value (timeout -s KILL 60 git rebase). See
 # "Records: the approvals' state" and the rules after the bash script path.
 #
+# Asks the human, instead of blocking, before a push to main, a tag, a GitHub release and a change of git's settings: see
+# "what the human is asked first".
+#
 # Also blocks shell commands, Bash or PowerShell, that read credential files directly (.env and .env.<suffix>,
 # *.pem, *.key, ~/.ssh, git's credentials files, the gh CLI's hosts.yml) and the commands that print a stored
 # credential (gh auth token, gh auth status -t, git credential fill or get). This is a guardrail, not a
@@ -1342,6 +1345,161 @@ block() {
   exit 2
 }
 
+# --- what the human is asked first ------------------------------------------------------------------
+# A push to main, a tag, a GitHub release and a change of git's settings are the human's to allow, each time. The guard doesn't
+# block them: it answers "ask" (the JSON at the end of this script), which Claude Code shows as its permission prompt, over any allow
+# rule, and the OpenClaw plugin as an approval request. Only the segment's own command is read, never another command's arguments.
+# What the guard can't tell (a variable for a branch, a folder that isn't there) asks too.
+asks=""        # what to ask, one phrase for each reason
+ask_dir="."    # the folder the command is in, after its cd; empty when the guard can't tell
+ask_branch=""  # the branch a checkout or switch earlier in the command goes to
+ask() { local t="${1//[\"\\]/}"; [[ "; $asks; " == *"; $t; "* ]] || asks+="${asks:+; }$t"; }
+ask_cd() { # ask_cd <folder> [from]: sets ask_to to the folder, or to nothing when it isn't there
+  ask_to=""
+  case $1 in
+    '') ;;
+    /*|[A-Za-z]:*) ask_to="$1" ;;
+    *) [[ -n $2 ]] && ask_to="$2/$1" ;;
+  esac
+  [[ -n $ask_to && -d $ask_to ]] || ask_to=""
+}
+ask_main() { # ask_main <branch> <folder>: whether it is main, master or the remote's default branch
+  [[ $1 == main || $1 == master ]] && return 0
+  local d; d="$(git -C "$2" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)"
+  [[ -n $d && $1 == "${d#*/}" ]]
+}
+ask_current() { # ask_current <folder>: asks when a push of the current branch goes to main, or when the guard can't tell where
+  local b="$ask_branch" up
+  if [[ -z $b && -n $1 ]]; then
+    up="$(git -C "$1" rev-parse --abbrev-ref '@{push}' 2>/dev/null)" && b="${up#*/}"
+    [[ -n $b ]] || b="$(git -C "$1" symbolic-ref -q --short HEAD 2>/dev/null)"
+  fi
+  if [[ -z $b ]]; then ask "push a branch the guard can't name"
+  elif ask_main "$b" "${1:-.}"; then ask "push to $b"; fi
+}
+ask_segment() {
+  local j=0 a dir name remote="" sub first="" pos=0 write=0 list=0 make=0 r
+  local -a v=() refs=()
+  # The words without redirections.
+  for ((; j < n; j++)); do
+    if [[ ${w[j]} =~ ^[0-9]*[\<\>]+(.*)$ ]]; then [[ -n ${BASH_REMATCH[1]} ]] || ((j++)); continue; fi
+    v+=("${w[j]}")
+  done
+  local m=${#v[@]}
+  j=0
+  while ((j < m)) && [[ ${v[j]} =~ ^([A-Za-z_][A-Za-z0-9_]*=.*|env|time|nohup|exec|command|sudo|timeout|xargs|nice|if|then|else|elif|do|while|until|!|-.*|[0-9]+(\.[0-9]+)?[smhd]?)$ ]]; do ((j++)); done
+  ((j < m)) || return 0
+  case ${v[j]} in
+    cd|pushd|Set-Location|sl|chdir) ask_cd "${v[j+1]:-}" "$ask_dir"; ask_dir="$ask_to"; return 0 ;;
+  esac
+  if [[ ${v[j]} =~ ^(.*[/\\])?[Gg][Hh](\.[Ee][Xx][Ee])?$ ]]; then
+    ((j++))
+    while ((j < m)) && [[ ${v[j]} == -* ]]; do case ${v[j]} in -R|--repo) ((j += 2)) ;; *) ((j++)) ;; esac; done
+    case ${v[j]:-} in
+      release)
+        for ((j++; j < m; j++)); do case ${v[j]} in -R|--repo) ((j++)) ;; -*) ;; *) break ;; esac; done
+        case ${v[j]:-} in create|new|edit|delete|upload|delete-asset) ask "${v[j]} a GitHub release" ;; esac ;;
+      api)
+        for ((j++; j < m; j++)); do
+          a="${v[j]}"
+          case $a in
+            -X|--method) lower "${v[j+1]:-}"; [[ $LC == get ]] && list=1 || write=1; ((j++)) ;;
+            -X*|--method=*) lower "$a"; [[ $LC == *get ]] && list=1 || write=1 ;;
+            -f*|-F*|--field*|--raw-field*|--input*) make=1 ;;
+            *releases*) first="change a GitHub release" ;;
+            *git/tags*|*git/refs*) first="change a branch or a tag on GitHub" ;;
+          esac
+        done
+        ((write || (make && !list))) && [[ -n $first ]] && ask "$first" ;;
+    esac
+    return 0
+  fi
+  [[ ${v[j]} =~ $gitw_re ]] || return 0
+  dir="$ask_dir"
+  for ((j++; j < m; )); do
+    case ${v[j]} in
+      -C) ask_cd "${v[j+1]:-}" "$dir"; dir="$ask_to"; ((j += 2)) ;;
+      -c|--git-dir|--work-tree|--namespace|--config-env|--attr-source|--super-prefix) [[ ${v[j]} == --git-dir ]] && dir=""; ((j += 2)) ;;
+      --git-dir=*) dir=""; ((j++)) ;;
+      -*) ((j++)) ;;
+      *) break ;;
+    esac
+  done
+  sub="${v[j]:-}"; ((j++))
+  for a in "${v[@]:j}"; do [[ $a == --help || $a == -h ]] && return 0; done
+  case $sub in
+    checkout|switch)
+      for ((; j < m; j++)); do
+        a="${v[j]}"
+        case $a in
+          -b|-B|-c|-C|--create|--force-create|--orphan) ask_branch="${v[j+1]:-}"; break ;;
+          --) break ;;
+          -*) ;;
+          *) if ask_main "$a" "${dir:-.}" || git -C "${dir:-.}" show-ref -q --verify "refs/heads/$a" 2>/dev/null; then ask_branch="$a"; fi; break ;;
+        esac
+      done ;;
+    push)
+      for ((; j < m; j++)); do
+        a="${v[j]}"
+        case $a in
+          -n|--dry-run) return 0 ;;
+          --tags|--follow-tags) ask "push tags" ;;
+          --all|--branches) ask "push every branch, main among them" ;;
+          -o|--push-option|--repo) ((j++)) ;;
+          -*) ;;
+          *) if [[ -z $remote ]]; then remote="$a"; else refs+=("$a"); fi ;;
+        esac
+      done
+      if ((${#refs[@]} == 0)); then
+        [[ $asks == *"push every branch"* || $asks == *"push tags"* ]] || ask_current "$dir"
+        return 0
+      fi
+      for ((j = 0; j < ${#refs[@]}; j++)); do
+        r="${refs[j]}"
+        if [[ $r == tag ]]; then ask "push the tag ${refs[j+1]:-}"; ((j++)); continue; fi
+        name="${r##*:}"; name="${name#refs/heads/}"
+        if [[ $r == *'$'* || $r == *'`'* || $r == *$'\x1a'* ]]; then ask "push a branch the guard can't name"
+        elif [[ $name == refs/tags/* ]]; then ask "push the tag ${name#refs/tags/}"
+        elif [[ $name == HEAD || $name == @ ]]; then ask_current "$dir"
+        elif ask_main "$name" "${dir:-.}"; then ask "push to $name"
+        elif [[ $r != refs/heads/* && $r != *:* ]] && git -C "${dir:-.}" show-ref -q --verify "refs/tags/$r" 2>/dev/null; then ask "push the tag $r"
+        fi
+      done ;;
+    tag)
+      for ((; j < m; j++)); do
+        a="${v[j]}"
+        case $a in
+          -d|--delete|-a|-s|-f|--annotate|--sign|--force) make=1 ;;
+          -m|--message|-u|--local-user|-F|--file) make=1; ((j++)) ;;
+          -l|--list|-n*|-v|--verify|--contains*|--no-contains*|--merged*|--no-merged*|--points-at*|--sort*|--format*|--column*) list=1 ;;
+          -*) ;;
+          *) [[ -n $first ]] || first="$a" ;;
+        esac
+      done
+      if ((make)) || { [[ -n $first ]] && ((!list)); }; then ask "create, move or delete the tag${first:+ $first}"; fi ;;
+    config)
+      for ((; j < m; j++)); do
+        a="${v[j]}"
+        case $a in
+          -f|--file|--blob|--type|--default|--value|--url|--comment) ((j++)) ;;
+          --get*|-l|--list) list=1 ;;
+          --add|--unset*|--replace-all|--rename-section|--remove-section|-e|--edit) write=1 ;;
+          -*) ;;
+          *) ((pos++)); [[ -n $first ]] || first="$a" ;;
+        esac
+      done
+      if ((!list)); then
+        case $first in
+          get|list|get-regexp) ;;
+          set|unset|edit|rename-section|remove-section) write=1 ;;
+          *) ((pos > 1)) && write=1 ;;
+        esac
+        ((write)) && ask "change git's settings"
+      fi ;;
+  esac
+  return 0
+}
+
 # (B37's check of a variable as a command's name followed by -c or -Command is below, after hang_strip: it walks the text a character at
 # a time, so it reads the command without the bodies nothing runs.)
 
@@ -2534,6 +2692,7 @@ for gs in "${gsegs[@]}"; do
       fi
     fi
   fi
+  ask_segment
   # T334: git cherry-pick, revert, rebase and am make commits without the pre-commit hook, so the record gate never judges
   # them. They are blocked where git is the command the segment runs (after VAR=x, env, command, time, nohup, exec, sudo
   # and timeout with their options, by its name in any case, after a path and with .exe, past git's own options such as -C
@@ -2709,4 +2868,7 @@ for gs in "${gsegs[@]}"; do
 done
 done
 
+if [[ -n $asks ]]; then
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"App Director asks before this command, which would: %s."}}\n' "$asks"
+fi
 exit 0
