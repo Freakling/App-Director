@@ -1,6 +1,6 @@
 // App Director for OpenClaw: connects core.js to OpenClaw's hooks. framework-owned: replaced on upgrade.
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
-import { agentOf, confirmOwner, inTest, judge, logTest, mayBuild, noteSession, projectOf, recordMessage, sessionContext, watchResult } from "./core.js";
+import { agentOf, agentsOf, confirmOwner, inTest, judge, logTest, mayBuild, noteSession, projectOf, recordMessage, sessionContext, watchResult } from "./core.js";
 
 export default definePluginEntry({
   id: "app-director",
@@ -11,11 +11,12 @@ export default definePluginEntry({
     const models = new Map(); // session → its model, which only the prompt hooks are told
     const session = (ctx) => ctx.sessionKey ?? ctx.sessionId ?? "";
     const may = (root, ctx) => (inTest(root) ? {} : mayBuild(models.get(session(ctx)), api.runtime.config.current()?.plugins?.entries?.["app-director"]?.config?.buildAnyway));
-    const team = (root) => Object.keys(api.runtime.config.current()?.agents?.entries ?? {}).filter((id) => ofAgent(id) === root);
+    const ids = () => agentsOf(api.runtime.config.current()).map((a) => a.id);
+    const team = (root) => ids().filter((id) => ofAgent(id) === root);
     const project = (ctx) => (agentOf(ctx) ? ofAgent(agentOf(ctx)) : null);
     // An error thrown here, or a wait past OpenClaw's time limit, blocks the call.
     api.on("before_tool_call", async (event, ctx) => {
-      if (!agentOf(ctx) && Object.keys(api.runtime.config.current()?.agents?.entries ?? {}).some(ofAgent)) {
+      if (!agentOf(ctx) && ids().some((id) => ofAgent(id))) {
         return { block: true, blockReason: "App Director: blocked: OpenClaw didn't say which agent makes this call, so the guards can't tell whether it works in the project." };
       }
       const root = project(ctx);

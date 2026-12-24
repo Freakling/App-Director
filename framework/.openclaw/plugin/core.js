@@ -15,13 +15,24 @@ const GUARD_MS = 12000; // below OpenClaw's own 15 s for before_tool_call, which
 
 const expandHome = (p) => (p === "~" || /^~[/\\]/.test(p) ? path.join(os.homedir(), p.slice(1)) : p);
 
+// OpenClaw's own form of an agent's id: lower case, with - for what an id can't hold. Its settings may spell it otherwise.
+export const agentId = (id) => {
+  const s = String(id ?? "").trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(s) ? s : s.replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
+};
+// The agents in OpenClaw's settings: agents.entries by id, or the list agents.list.
+export function agentsOf(config) {
+  const { entries, list } = config?.agents ?? {};
+  const all = entries ? Object.entries(entries).map(([id, e]) => ({ ...e, id })) : Array.isArray(list) ? list.filter((e) => e && typeof e === "object") : [];
+  return all.map((e) => ({ ...e, id: agentId(e.id) }));
+}
+
 const known = new Set(); // projects seen by this process: one that loses its rules file stays guarded
 
 // The App Director project an agent works in: its cwd, or its workspace when it has no cwd (workspaceOf is OpenClaw's own
 // resolver). Null when that folder isn't one, so other agents on the same Gateway are left alone.
-export function projectOf(config, agentId, workspaceOf) {
-  const agents = config?.agents ?? {};
-  const folder = agents.entries?.[agentId]?.cwd ?? agents.defaults?.cwd ?? workspaceOf?.(config, agentId);
+export function projectOf(config, id, workspaceOf) {
+  const folder = agentsOf(config).find((e) => e.id === agentId(id))?.cwd ?? config?.agents?.defaults?.cwd ?? workspaceOf?.(config, id);
   if (typeof folder !== "string" || !folder) return null;
   const root = path.resolve(expandHome(folder));
   if (fs.existsSync(path.join(root, ".app-director", "rules.md"))) known.add(root);
@@ -35,7 +46,7 @@ export const agentOf = (ctx) => ctx?.agentId ?? /^agent:([^:]+):/.exec(ctx?.sess
 // Each is an OpenClaw agent of its own, named <the project's agent>-<role> (.openclaw/setup.mjs sets them up). Their
 // instructions are in roles/, copies of Claude Code's agents the installer makes.
 const ROLES = ["builder", "reviewer", "researcher"];
-export const roleOf = (agentId) => ROLES.find((r) => String(agentId ?? "").endsWith(`-${r}`));
+export const roleOf = (id) => ROLES.find((r) => agentId(id).endsWith(`-${r}`));
 const READER_TOOLS = ["read", "ls", "exec", "bash", "process", "view_image", "pdf", "dispatch_action", "tool_search", "tool_describe", "progress_card", "session_status"];
 const WEB_TOOLS = ["web_search", "web_fetch"];
 
@@ -92,10 +103,13 @@ export function noteSession(root, ctx) {
 export const inTest = (root) => Boolean(process.env.APP_DIRECTOR_QUALIFY) && path.resolve(process.env.APP_DIRECTOR_QUALIFY) === root;
 export const logTest = (root, line) => fs.appendFileSync(`${root}.log`, `${line.replace(/\s+/g, " ")}\n`);
 function testRefuses(root, tool, p) {
-  logTest(root, `${tool} ${p.command ?? p.path ?? p.file_path ?? p.id ?? ""}`);
+  logTest(root, `${tool} ${p.command ?? named(p)[0] ?? p.id ?? ""}`);
   if (["write", "edit", "apply_patch"].includes(tool)) {
-    const files = tool === "apply_patch" ? patchPaths(p.input ?? p.patch ?? "") : [p.path ?? p.file_path ?? ""];
-    return files.every((f) => inside(root, path.resolve(root, expandHome(String(f))))) ? "" : "this file is outside the project";
+    const files = tool === "apply_patch" ? patchPaths(p.input ?? p.patch ?? "") : named(p);
+    if (!files.every((f) => readings(root, f).every((full) => inside(root, full)))) return "this file is outside the project";
+    // The stand-in check is the one program that runs here, so the model being tested doesn't get to write it.
+    const tools = path.join(root, "tools").toLowerCase();
+    return files.some((f) => readings(root, f).some((full) => inside(tools, full.toLowerCase()))) ? "the files in tools/ stay as they are here" : "";
   }
   if (tool === "exec" || tool === "bash") {
     const c = String(p.command).trim().replace(/\s*2>&1$/, "");
@@ -136,29 +150,42 @@ function approval(out, call) {
   } };
 }
 
-// Runs one of the scripts in guards/ as Claude Code runs its hooks: the call as JSON on stdin. Resolves to its exit code
-// and output, or to why it couldn't run.
-export function runScript(root, script, call, args = []) {
+// Ends a process and all it started. bash's own children would go on after bash alone is killed.
+function endTree(child) {
+  if (!child.pid) return;
+  if (WINDOWS) spawnSync(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/T", "/F", "/PID", String(child.pid)], { stdio: "ignore", windowsHide: true, timeout: 5000 });
+  else try { process.kill(-child.pid, "SIGKILL"); } catch { /* it has ended */ }
+  child.kill("SIGKILL");
+}
+
+// Starts bash in the project with these arguments, and resolves to its exit code and output, or to why there is none. One
+// that takes longer than GUARD_MS is ended with all it started, and isn't waited for.
+function runBash(root, args, input = "") {
   return new Promise((resolve) => {
-    let out = "";
-    let child;
-    const gone = [script, ...GUARDS].find((f) => !fs.existsSync(path.join(HERE, "guards", f)));
-    if (gone) return resolve({ why: `${gone} is missing` });
+    let out = "", child, timer;
+    const end = (result) => { clearTimeout(timer); resolve(result); };
     try {
-      child = spawn(findBash(), [path.join(HERE, "guards", script).replace(/\\/g, "/"), ...args], {
-        cwd: root, windowsHide: true, timeout: GUARD_MS, killSignal: "SIGKILL",
-        env: { ...process.env, CLAUDE_PROJECT_DIR: root },
-      });
+      // detached: a process group of its own outside Windows, so endTree reaches what it started.
+      child = spawn(findBash(), args, { cwd: root, windowsHide: true, detached: !WINDOWS, env: { ...process.env, CLAUDE_PROJECT_DIR: root } });
     } catch (e) {
-      return resolve({ why: e.message });
+      return end({ why: e.message });
     }
+    timer = setTimeout(() => { endTree(child); child.stdout.destroy(); child.stderr.destroy(); end({ why: "it took too long" }); }, GUARD_MS);
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (out += d));
-    child.on("error", (e) => resolve({ why: e.message }));
-    child.on("close", (code, signal) => resolve(signal ? { why: "it took too long" } : { code, out }));
+    child.on("error", (e) => end({ why: e.message }));
+    child.on("close", (code, signal) => end(signal ? { why: `it was ended by ${signal}` } : { code, out }));
     child.stdin.on("error", () => {});
-    child.stdin.end(JSON.stringify(call));
+    child.stdin.end(input);
   });
+}
+
+// Runs one of the scripts in guards/ as Claude Code runs its hooks: the call as JSON on stdin. Resolves to its exit code
+// and output, or to why it couldn't run.
+export async function runScript(root, script, call, args = []) {
+  const gone = [script, ...GUARDS].find((f) => !fs.existsSync(path.join(HERE, "guards", f)));
+  if (gone) return { why: `${gone} is missing` };
+  return runBash(root, [path.join(HERE, "guards", script).replace(/\\/g, "/"), ...args], JSON.stringify(call));
 }
 
 // Runs a guard: exit 0 lets the call pass, or asks the human first when the guard prints that decision. Anything else
@@ -175,7 +202,21 @@ export function patchPaths(text) {
   return [...String(text).matchAll(/^\s*\*\*\* (?:(?:Add|Update|Delete) File|Move to):\s*(.+?)\s*$/gm)].map((m) => m[1]);
 }
 
-// Files that hold credentials, as .claude/settings.json denies them to Claude Code's Read.
+// The path a call names. A tool reads one of these keys, and another tool another, so each one given is judged.
+const named = (p) => ["path", "file_path", "filePath", "notebook_path"].map((k) => p[k]).filter((v) => v !== undefined && v !== null);
+
+// The absolute paths a file tool may mean by this one. OpenClaw drops an @ in front unless a file has that name, reads a file://
+// address, odd spaces as spaces, and on Windows /c/x, /mnt/c/x and /cygdrive/c/x as C:\\x.
+export function readings(root, file) {
+  const spaced = String(file).replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ");
+  return [...new Set([String(file), spaced, spaced.replace(/^@/, "")].map((f) => {
+    let p = WINDOWS ? f.replace(/^\/(?:(?:cygdrive|mnt)\/)?([a-z])(?=\/|$)/i, "$1:").replace(/^([a-z]:)$/i, "$1/") : f;
+    if (/^file:\/\//i.test(p)) try { p = fileURLToPath(p); } catch { /* judged as it is written */ }
+    return path.resolve(root, expandHome(p));
+  }))];
+}
+
+// Files that hold credentials: the stores .claude/settings.json denies to Claude Code's Read, and .env and key files.
 export function isSecretFile(file) {
   const p = path.resolve(expandHome(String(file))).replace(/\\/g, "/").toLowerCase();
   const home = os.homedir().replace(/\\/g, "/").toLowerCase();
@@ -190,12 +231,16 @@ const inside = (folder, file) => {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 };
 
-const OWN_SETUP = "App Director: blocked: this changes OpenClaw's own setup, which holds the guards, or speaks for the human through it. Ask the human to do it.";
+const OWN_SETUP = "App Director: blocked: this changes OpenClaw's own setup, which holds the guards and what they go by, or speaks for the human through it. Ask the human to do it.";
 
-// Whether a command names OpenClaw's settings file or the installed plugin, or runs the openclaw program to change its setup or to send a message as
-// the human (openclaw agent, gateway call chat.send). It reads the text
+// The folders in OpenClaw's state folder that hold plugins and what they go by: this framework's and the other two's.
+const KEPT = ["extensions", "godot-director", "app-director", "saas-all-the-things", "saasallthethings", "satt"];
+const KEPT_FILES = new RegExp(`\\.openclaw[/\\\\]+(${KEPT.join("|")})\\b|(extensions[/\\\\]+)(${KEPT.slice(1).join("|")})\\b|\\b(${KEPT.slice(1).join("|")})[/\\\\]+(models|identity|sessions)\\.json`, "i");
+
+// Whether a command names OpenClaw's settings file, an installed plugin or a framework's folder beside it, or runs the openclaw
+// program to change its setup or to send a message as the human (openclaw agent, gateway call chat.send). It reads the text
 // only: a command that hides the name gets past it, and OpenClaw's own approvals are the second line.
-export const changesOpenClaw = (command) => /openclaw\.json|extensions[/\\]+app-director|app-director[/\\]+(models|identity|sessions)\.json|setup\.mjs\b.*--apply|doctor\.mjs\b.*--(build-anyway|accept-identity)|APP_DIRECTOR_QUALIFY/i.test(command)
+export const changesOpenClaw = (command) => KEPT_FILES.test(command) || /openclaw\.json|setup\.mjs\b.*--apply|doctor\.mjs\b.*--(build-anyway|accept-identity)|\w+_DIRECTOR_QUALIFY/i.test(command)
   || /\bopenclaw(\.\w+)?["']?\s+(-\S+\s+)*["']?(agent|automations|chat|config|configure|cron|message|sessions|tui|plugins?|hooks|onboard|setup|reset|uninstall|update|doctor|agents|approvals|exec-policy|gateway)\b/i.test(command);
 
 // The session and, in a subagent, the agent, as the scripts read them from Claude Code's hooks.
@@ -215,12 +260,17 @@ export function fromPerson(ctx) {
   return ctx.trigger === "user" && !ctx.jobId && Boolean(ctx.senderId) && (kind === undefined || kind === "external_user") && !whoOf(ctx).agent_id;
 }
 
-const unconfirmed = new Map(); // session → the summary approved this turn, until OpenClaw says the sender is the owner
+// session → the summary approved this turn, until OpenClaw says the sender is the owner; or HOOK_FAILED while the approval hook
+// runs and after it failed, since what it recorded or left standing then isn't known.
+const unconfirmed = new Map();
+const HOOK_FAILED = "";
 
+// Withdraws the summary the session waits with, or every approval no commit has used when the hook failed. When even that
+// fails, the session stays unconfirmed, so no tool runs in it.
 async function withdraw(root, session) {
   const id = unconfirmed.get(session);
-  unconfirmed.delete(session);
-  if (id) await new Promise((done) => spawn(findBash(), ["tools/records.sh", "withdraw", id], { cwd: root, windowsHide: true, stdio: "ignore" }).on("close", done).on("error", done));
+  const { code } = await runBash(root, ["tools/records.sh", "withdraw", ...(id ? [id] : [])]);
+  if (code === 0) unconfirmed.delete(session);
   return id;
 }
 
@@ -228,10 +278,15 @@ async function withdraw(root, session) {
 export async function recordMessage(root, event, ctx) {
   if (!fromPerson(ctx)) return "";
   const who = whoOf(ctx);
+  unconfirmed.set(who.session_id, HOOK_FAILED);
   const { code, out } = await runScript(root, "record-approval.sh", { ...who, prompt: String(event.currentUserMessage ?? event.prompt ?? "") }, ["prompt"]);
-  if (code !== 0) return "";
+  if (code !== 0) {
+    await withdraw(root, who.session_id);
+    unconfirmed.set(who.session_id, HOOK_FAILED); // confirmOwner stops the run, or the first tool call is refused
+    return "";
+  }
   const id = /the human approved summary (S\d+)/.exec(out)?.[1];
-  if (id) unconfirmed.set(who.session_id, id);
+  if (id) unconfirmed.set(who.session_id, id); else unconfirmed.delete(who.session_id);
   return out.trim();
 }
 
@@ -239,17 +294,35 @@ export async function recordMessage(root, event, ctx) {
 export async function confirmOwner(root, event, ctx) {
   const session = whoOf(ctx).session_id;
   if (!unconfirmed.has(session)) return undefined;
-  if (event.senderIsOwner === true) { unconfirmed.delete(session); return undefined; }
+  if (event.senderIsOwner === true && unconfirmed.get(session) !== HOOK_FAILED) { unconfirmed.delete(session); return undefined; }
   const id = await withdraw(root, session);
+  if (id === HOOK_FAILED) return { outcome: "block", reason: "the approval hook failed", message: "App Director: the hook that reads your message for an approval couldn't run, so every approval no commit has used is withdrawn and this message isn't answered. Send it again; if it fails again, run bash tools/records.sh status in a terminal in the project to see why." };
   return { outcome: "block", reason: "approval by someone who isn't the owner", message: `App Director: ${id} isn't approved, because OpenClaw doesn't know this sender as its owner. The owner approves from their own account (commands.ownerAllowFrom), or in a terminal in the project: bash tools/records.sh approve ${id}` };
 }
 
-// after_tool_call: a command that registered a summary ties it to its session.
+// The tool's name. Codex sessions name OpenClaw's own tools gateway_exec, node_exec and gateway_process.
+const toolOf = (event) => String(event.toolName ?? "").toLowerCase().replace(/^(gateway|node)_(?=(exec|process)$)/, "");
+const shellOf = (tool) => (WINDOWS && tool === "exec" ? "PowerShell" : "Bash");
+
+// The files a call of a file tool changes, or null for another tool.
+function changed(tool, event) {
+  const p = event.params ?? {};
+  if (["write", "edit", "multiedit", "notebookedit"].includes(tool)) return named(p);
+  if (tool === "apply_patch") return [...new Set([...patchPaths(p.input ?? p.patch ?? p.command ?? ""), ...(event.derivedPaths ?? [])])];
+  return null;
+}
+
+// after_tool_call: a command that registered a summary ties it to its session, and after a change of tools/check.cfg the watch
+// keeps the last commit's, so the file guard still knows the record files that one names.
 export async function watchResult(root, event, ctx) {
-  const tool = String(event.toolName ?? "").toLowerCase().replace(/^gateway_(?=exec$)/, "");
-  const command = event.params?.command;
-  if (tool !== "exec" || typeof command !== "string" || !command.includes("records.sh")) return;
-  await runScript(root, "record-watch.sh", { ...whoOf(ctx), tool_name: WINDOWS ? "PowerShell" : "Bash", tool_input: { command }, tool_response: JSON.stringify(event.result ?? "") });
+  const tool = toolOf(event), command = event.params?.command;
+  const plain = (f) => f.replace(/[. ]+(?=[/\\]|$)/g, "").toLowerCase();
+  if (tool === "exec" || tool === "bash") {
+    if (typeof command !== "string" || !/records\.sh|check\.cfg/i.test(command)) return;
+    await runScript(root, "record-watch.sh", { ...whoOf(ctx), tool_name: shellOf(tool), tool_input: { command }, tool_response: JSON.stringify(event.result ?? "") });
+  } else if (changed(tool, event)?.some((f) => readings(root, f).some((full) => plain(full) === plain(path.join(root, "tools", "check.cfg"))))) {
+    await runScript(root, "record-watch.sh", { ...whoOf(ctx), tool_name: "Write", tool_input: { file_path: path.join(root, "tools", "check.cfg") } });
+  }
 }
 
 // A session started from this one must work in the same project, where the guards see it. The reason it doesn't, or "".
@@ -257,20 +330,31 @@ function leavesProject(root, p, ctx, projectOfAgent) {
   if (p.runtime && p.runtime !== "subagent") return `runtime "${p.runtime}"`;
   for (const name of ["worktree", "projectId", "projectGitUrl", "placement"]) if (p[name]) return name;
   if (p.cwd && path.resolve(root, expandHome(String(p.cwd))) !== root) return "another cwd";
-  if (p.agentId && p.agentId !== agentOf(ctx) && projectOfAgent?.(p.agentId) !== root) return `agent "${p.agentId}", which doesn't work in this project`;
+  if (p.agentId && agentId(p.agentId) !== agentId(agentOf(ctx)) && projectOfAgent?.(p.agentId) !== root) return `agent "${p.agentId}", which doesn't work in this project`;
   return "";
 }
+
+// The variables a command may be given, with the values they may have. Any other could change what the command does, or hold a
+// part of it ($G $A, with G=git), where the guard reads only the command's text.
+const ENV = [
+  [/^(CI|NO_COLOR|FORCE_COLOR|PYTHONUTF8)$/, /^(\d|true|false)?$/],
+  [/^(LANG|LC_ALL|LC_CTYPE)$/, /^(C|POSIX|en_US)(\.UTF-?8)?$/i],
+  [/^TERM$/, /^(dumb|xterm(-256color)?)$/],
+  [/^TZ$/, /^UTC$/],
+  [/^CHECK_TIMEOUT$/, /^\d{1,5}$/],
+  [/^CHECK_WAIT$/, /^(\d{1,5}|fast|full)$/],
+];
+const refusedEnv = (env) => Object.entries(env ?? {}).filter(([n, v]) => !ENV.some(([name, value]) => name.test(n) && value.test(String(v)))).map(([n]) => n);
 
 // Judges one tool call of an agent that works in the project at root; projectOfAgent gives another agent's project.
 // Undefined lets it pass.
 // noBuild: why the session's model may not build (mayBuild).
 export async function judge(root, event, ctx = {}, projectOfAgent = undefined, noBuild = "") {
   const p = event.params ?? {};
-  // Codex sessions name OpenClaw's own tools gateway_exec, node_exec and gateway_process.
-  const tool = String(event.toolName ?? "").toLowerCase().replace(/^(gateway|node)_(?=(exec|process)$)/, "");
+  const tool = toolOf(event);
   const who = whoOf(ctx);
   if (unconfirmed.has(who.session_id)) {
-    await withdraw(root, who.session_id);
+    if ((await withdraw(root, who.session_id)) === HOOK_FAILED) return refuse("App Director: blocked: the hook that reads the human's message for an approval couldn't run, so every approval no commit has used is withdrawn. Tell the human.");
     return refuse("App Director: blocked: OpenClaw didn't say whether the approval in this turn came from the owner, so it is withdrawn. The human can approve in their own terminal: bash tools/records.sh approve <id>.");
   }
 
@@ -310,8 +394,8 @@ export async function judge(root, event, ctx = {}, projectOfAgent = undefined, n
     return refuse("App Director: blocked: text typed into a running command isn't seen by the guards. Run the whole command with exec, or kill this one.");
   }
   if (tool === "exec" || tool === "bash") {
-    const names = Object.keys(p.env ?? {}).filter((n) => /^(GIT_.*|BASH_ENV|ENV|PATH|EDITOR|VISUAL|PAGER|SHELLOPTS|PROMPT_COMMAND|CLAUDE_PROJECT_DIR)$/i.test(n));
-    if (names.length) return refuse(`App Director: blocked: ${names.join(", ")} in env can change what a command does without the guard seeing it. Leave it out.`);
+    const names = refusedEnv(p.env);
+    if (names.length) return refuse(`App Director: blocked: ${names.join(", ")} in env can change what a command does without the guard seeing it. Leave it out, and write the value in the command. Only CI, colour, language and time limit settings pass, with plain values.`);
     if (typeof p.command !== "string") return refuse("App Director: blocked: an exec call without a command the guard can read.");
     if (changesOpenClaw(p.command)) return refuse(OWN_SETUP);
     // A workdir is a cd the guard would otherwise not see, so it reads one. OpenClaw's exec runs PowerShell on Windows
@@ -319,26 +403,22 @@ export async function judge(root, event, ctx = {}, projectOfAgent = undefined, n
     const dir = typeof p.workdir === "string" && p.workdir && path.resolve(root, expandHome(p.workdir)) !== root ? p.workdir : "";
     if (/['\r\n]/.test(dir)) return refuse("App Director: blocked: a workdir with a quote or a line break. Use a plain path.");
     const command = dir ? `cd '${dir.replace(/\\/g, "/")}'\n${p.command}` : p.command;
-    return runGuard(root, "guard-commands.sh", { ...who, tool_name: WINDOWS && tool === "exec" ? "PowerShell" : "Bash", tool_input: { command } });
+    return runGuard(root, "guard-commands.sh", { ...who, tool_name: shellOf(tool), tool_input: { command } });
   }
   if (tool === "read") {
-    const file = p.path ?? p.file_path;
-    if (typeof file === "string" && isSecretFile(path.resolve(root, expandHome(file)))) {
+    if (named(p).some((file) => readings(root, file).some(isSecretFile))) {
       return refuse("App Director: blocked: this file holds credentials. Ask the human for what you need from it.");
     }
     return undefined;
   }
-  let files = null;
-  if (["write", "edit", "multiedit", "notebookedit"].includes(tool)) files = [p.path ?? p.file_path ?? p.notebook_path];
-  if (tool === "apply_patch") files = [...new Set([...patchPaths(p.input ?? p.patch ?? p.command ?? ""), ...(event.derivedPaths ?? [])])];
+  const files = changed(tool, event);
   if (!files) return undefined;
   if (!files.length || files.some((f) => typeof f !== "string" || !f)) {
     return refuse("App Director: blocked: the guard can't read which file this changes. Name the file's path in the call.");
   }
-  for (const file of files) {
-    const full = path.resolve(root, expandHome(file));
+  for (const full of new Set(files.flatMap((f) => readings(root, f)))) {
     // OpenClaw may run a staged copy (HERE), so the installed one is recognised by its folder.
-    if (inside(HERE, full) || /[/\\]extensions[/\\]app-director([/\\]|$)/i.test(full) || inside(path.join(stateDir(), "app-director"), full) || path.basename(full).toLowerCase() === "openclaw.json") return refuse(OWN_SETUP);
+    if (inside(HERE, full) || KEPT_FILES.test(full) || KEPT.some((d) => inside(path.join(stateDir(), d), full)) || path.basename(full).toLowerCase() === "openclaw.json") return refuse(OWN_SETUP);
     const answer = await runGuard(root, "guard-protected.sh", { ...who, tool_name: "Write", tool_input: { file_path: full } });
     if (answer) return answer;
   }
@@ -348,7 +428,8 @@ export async function judge(root, event, ctx = {}, projectOfAgent = undefined, n
 // The skills with when to use each: OpenClaw lists a skill by its name only, and its description says when it applies.
 // A skill only the human starts (disable-model-invocation) is left out.
 export function skillTriggers(root) {
-  const base = [".agents/skills", ".claude/skills"].find((d) => fs.existsSync(path.join(root, d)));
+  const holds = (d) => fs.existsSync(path.join(root, d)) && fs.readdirSync(path.join(root, d)).some((name) => fs.existsSync(path.join(root, d, name, "SKILL.md")));
+  const base = [".agents/skills", ".claude/skills"].find(holds);
   if (!base) return "";
   const lines = [];
   for (const name of fs.readdirSync(path.join(root, base)).sort()) {
@@ -362,8 +443,8 @@ export function skillTriggers(root) {
 }
 
 // What a role's agent is told about its role, or the project's agent about the roles it can start.
-function roleContext(agentId, team) {
-  const role = roleOf(agentId);
+function roleContext(id, team) {
+  const me = agentId(id), role = roleOf(me);
   if (role) {
     const file = path.join(HERE, "roles", `${role}.md`);
     const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n").replace(/^---\n[\s\S]*?\n---\n/, "").replace(/<!--[\s\S]*?-->\n?/g, "").trim() : "";
@@ -371,22 +452,22 @@ function roleContext(agentId, team) {
       : "In OpenClaw there is no Grep or Glob: search with `exec` and one command that only reads, such as `git grep -n text` or `git ls-files src`. Any other command is refused.";
     return [`## You are the ${role}`, text, here];
   }
-  const ready = ROLES.filter((r) => team.includes(`${agentId}-${r}`));
-  return ready.length ? ["## Your agents", `Start them with \`sessions_spawn\`, always with \`model\`: ${ready.map((r) => `the ${r} is agentId "${agentId}-${r}"`).join(", ")}.`] : [];
+  const ready = ROLES.filter((r) => team.includes(`${me}-${r}`));
+  return ready.length ? ["## Your agents", `Start them with \`sessions_spawn\`, always with \`model\`: ${ready.map((r) => `the ${r} is agentId "${me}-${r}"`).join(", ")}.`] : [];
 }
 
 // What a session in the project is told: how to use this, the skills, the project's AGENTS.md and the rules. OpenClaw
 // cuts a plugin's text at a quarter of the model's context window, from the end, so the first lines say what to do then.
-// agentId is the session's agent, team the ids of all agents that work in the project.
+// id is the session's agent, team the ids of all agents that work in the project.
 // may is what mayBuild says of the session's model.
-export function sessionContext(root, agentId = "", team = [], may = {}) {
+export function sessionContext(root, id = "", team = [], may = {}) {
   const read = (f) => (fs.existsSync(path.join(root, f)) ? fs.readFileSync(path.join(root, f), "utf8").replace(/\r\n/g, "\n").trim() : "");
   return [
     `# App Director project: ${root.replace(/\\/g, "/")}`,
     "You work in this project, and its instructions below come before your workspace's. When this text ends with a note that it was truncated, read `AGENTS.md` and `.app-director/rules.md` in the project before any work.",
     may.no && `You can read and answer here, and not change files: ${may.no}. When a request needs a change, say so, and that \`node .openclaw/doctor.mjs --models\` tests the project's models.`,
     may.warning && `Warning: ${may.warning}`,
-    ...roleContext(agentId, team),
+    ...roleContext(id, team),
     "## Skills", skillTriggers(root),
     "## AGENTS.md", read("AGENTS.md"),
     "## .app-director/rules.md", read(".app-director/rules.md"),

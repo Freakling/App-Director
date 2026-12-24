@@ -88,7 +88,7 @@ Update the owning place in the same change that makes it untrue. Replace superse
 
 ## Git
 - **One item, one commit.** The message is `<type>: <summary> (T12)`, with a body saying why; types are `feat fix refactor test docs data chore`. The item's paths are its code, tests, data, and the records the item changed (TASKS.md, AGENTS.md, `product/user-stories.md` when a story was drafted for it, and the brief and decisions for a decision made during the item). `git add` the new ones, then commit only those paths, `git commit -m "…" -- <paths>`, so another session's staged work stays out.
-- **Approval.** Commit only with the human's approval. A commit with record lines carries the `Approved:` line that `bash tools/records.sh trailer` prints. Push only when asked. A push to main, a tag, a GitHub release and a change of git's settings each need the human's yes at that moment, whatever was approved before; in Claude Code and OpenClaw the command guard asks for it. Never get around the hooks (`--no-verify`, `core.hooksPath`).
+- **Approval.** Commit only with the human's approval. A commit with record lines carries the `Approved:` line that `bash tools/records.sh trailer` prints. Push only when asked. A push to main or `gh-pages`, a tag, a GitHub release, a deploy to production and a change of git's settings each need the human's yes at that moment, whatever was approved before; in Claude Code and OpenClaw the command guard asks for it. Never get around the hooks (`--no-verify`, `core.hooksPath`).
 - **Destructive commands.** Anything that discards uncommitted work or rewrites history needs the human.
 
 ## Sessions and context

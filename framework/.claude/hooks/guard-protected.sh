@@ -6,6 +6,8 @@
 # as the record watch reads it: \\?\ prefixes go, and on Windows a segment's trailing dots and spaces go; on Windows and
 # macOS (and a Windows drive under WSL) the match ignores case. On Windows a path with a stream (a : after the drive) or
 # an 8.3 short name (~1) is refused, whatever it names. The input is read as far as the path (64 KB at first).
+# It also blocks .git, the folder or a worktree's file, in this repository or another: the commit hooks in it are the commit
+# gate, and its config can turn them off. .git/info/exclude passes (ONBOARDING.md writes it).
 # In a prototype (PROTOTYPE.md at the root) it also blocks the gates, which are main's: .githooks/, .claude/,
 # tools/prototype.sh, tools/setup-clone.sh, .gitleaksignore and .gitleaks.toml.
 # The records (.app-director/rules.md › The human decides): a write under .app-director/state/records/ (the approvals)
@@ -49,6 +51,14 @@ fi
 case "$resolved" in
   "$root/director"|"$root/director/"*)
     echo "App Director: blocked: director/ is the human's personal workspace. Read files there for context; never write to them." >&2
+    exit 2
+    ;;
+esac
+
+case "$resolved/" in
+  */.git/info/exclude/) ;;
+  */.[Gg][Ii][Tt]/*|*/.[Gg][Ii][Tt]:*|*/[Gg][Ii][Tt]~[0-9]*)
+    echo "App Director: blocked: .git holds the commit hooks and git's settings, so no tool writes there. 'bash tools/setup-clone.sh' installs the hooks; for anything else, ask the human." >&2
     exit 2
     ;;
 esac

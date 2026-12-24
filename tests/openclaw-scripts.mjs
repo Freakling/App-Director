@@ -25,6 +25,7 @@ fs.appendFileSync(H + "/calls.txt", a.join(" ") + "\\n");
 const c = JSON.parse(fs.readFileSync(C, "utf8"));
 const merge = (x, y) => { for (const k in y) x[k] = y[k] && typeof y[k] === "object" && !Array.isArray(y[k]) ? merge(x[k] ?? {}, y[k]) : y[k]; return x; };
 if (a[0] === "--version") console.log("OpenClaw 1");
+else if (c.invalid) { console.error("OpenClaw config is invalid: openclaw doctor --fix repairs it"); process.exit(1); }
 else if (a[0] === "config" && a[1] === "get") { console.log("a warning line"); console.log(JSON.stringify(c[a[2]] ?? {}, null, 1)); }
 else if (a[0] === "config" && a[1] === "patch") { if (c.broken) { console.error("invalid config"); process.exit(1); } if (!a.includes("--dry-run")) fs.writeFileSync(C, JSON.stringify(merge(c, JSON.parse(fs.readFileSync(a[3], "utf8"))))); }
 else if (a[0] === "plugins" && a[1] === "list") console.log(JSON.stringify({ plugins: fs.existsSync(H + "/extensions/app-director") ? [{ id: "app-director", enabled: !c.off, status: "loaded", rootDir: H + "/extensions/app-director" }] : [] }));
@@ -76,6 +77,17 @@ check("an agent of another project is refused", r.code === 1 && r.out.includes("
 start({ broken: true });
 r = script("setup.mjs", "--agent", "shop", "--apply");
 check("a config OpenClaw refuses stops the setup", r.code === 1 && r.out.includes("invalid config"), r);
+start({ invalid: true });
+r = script("setup.mjs", "--agent", "shop");
+check("a config OpenClaw can't read stops the setup, with the reason and the fix", r.code === 1 && r.out.includes("can't read its config") && r.out.includes("openclaw doctor") && !r.out.includes("config patch"), r);
+start({ agents: { entries: { Shop: { cwd: app, workspace: path.join(app, "ws"), subagents: { allowAgents: ["friend"] } } } } });
+r = script("setup.mjs", "--agent", "shop", "--apply"); e = now().agents.entries;
+check("an agent id in another case is the same agent", r.code === 0 && !e.shop && !e.Shop.workspace.startsWith(slash(app)) && e.Shop.subagents.allowAgents[0] === "friend", { r, e });
+r = script("doctor.mjs");
+check("and the doctor finds its three roles", /^ {2}ok +agents: shop can start its builder/m.test(r.out), r);
+start({ agents: { entries: { "shop-reviewer": { cwd: "/another/project" } } } });
+r = script("setup.mjs", "--agent", "shop", "--apply");
+check("another project's agent under a role's name is refused", r.code === 1 && r.out.includes("/another/project") && !now().agents.entries.shop, r);
 r = script("setup.mjs", "--agent", "shop-builder");
 check("a role's name isn't taken for the agent's", r.code === 1, r);
 

@@ -3,11 +3,15 @@
 #
 #   bash /path/to/App-Director/install.sh [--tools claude,openclaw|none] [--force] [project folder]
 #   bash /path/to/App-Director/install.sh --detect [project folder]
+#   bash /path/to/App-Director/install.sh --director|--director-ui [project folder]
 #
 # The project folder defaults to the current one and must be the root of a git repository
 # (--force skips that check). --tools picks the assistant adapters: `claude` (the default), `openclaw`,
 # both with a comma between them, or `none` for the tool-neutral core only. An upgrade without it keeps
 # the choice of the earlier install. --detect installs nothing: it says which assistants it finds here.
+# --director installs nothing either: it makes director/, the human's folder, and its README.md where they are
+# missing (--director-ui: director/ui/ too), and never changes or removes anything there. Onboarding runs it,
+# since the guards refuse an assistant's own writes in director/.
 #
 # - framework/ is framework-owned and is copied on every run. A file you changed locally stays as
 #   it is. If this version changes that file too, the new version is written next to it as
@@ -37,7 +41,7 @@ nl='
 '
 
 known_tools="claude openclaw"
-tools=""; force=0; target="."; detect=0
+tools=""; force=0; target="."; detect=0; director=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --tools)
@@ -46,7 +50,9 @@ while [ "$#" -gt 0 ]; do
     --tools=*) tools="${1#--tools=}"; shift ;;
     --force) force=1; shift ;;
     --detect) detect=1; shift ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    --director) director="${director:-folder}"; shift ;;
+    --director-ui) director=ui; shift ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) target="$1"; shift ;;
   esac
 done
@@ -69,6 +75,23 @@ fi
 if [ "$src" = "$dest" ]; then
   echo "install: give the app project's folder, not the App Director folder." >&2
   exit 1
+fi
+if [ -n "$director" ]; then
+  # Only what is missing is made: whatever is there, a link included, stays as it is.
+  made=""
+  if [ ! -e "$dest/director" ] && [ ! -L "$dest/director" ]; then mkdir "$dest/director"; made="$made director/"; fi
+  [ -d "$dest/director" ] || { echo "install: $dest/director is not a folder, so nothing was made there." >&2; exit 1; }
+  if [ ! -e "$dest/director/README.md" ] && [ ! -L "$dest/director/README.md" ]; then
+    printf '%s\n' '# director/' '' \
+      'This is your own workspace: mockups, brand assets, reference images, notes and third-party API specs.' \
+      'The AI assistant reads files here for context, and never creates, changes or deletes anything in it.' > "$dest/director/README.md"
+    made="$made director/README.md"
+  fi
+  if [ "$director" = ui ] && [ ! -e "$dest/director/ui" ] && [ ! -L "$dest/director/ui" ]; then
+    mkdir "$dest/director/ui"; made="$made director/ui/"
+  fi
+  if [ -n "$made" ]; then echo "App Director made in $dest:$made"; else echo "App Director made nothing in $dest: director/ is already there."; fi
+  exit 0
 fi
 command -v git >/dev/null 2>&1 || { echo "install: git is required." >&2; exit 1; }
 if [ "$force" -eq 0 ]; then

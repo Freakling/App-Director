@@ -4,9 +4,45 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T68 · B12 · R1
+**Next IDs:** T68 · B18 · R1
 
 ## Queue
+
+### B17 · A model can rewrite the check it is tested with, and setup reads a broken OpenClaw config as empty · done · S · agent · med
+- Touches: framework/.openclaw/plugin/core.js, framework/.openclaw/setup.mjs, tests/openclaw-plugin.mjs, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md
+- Repro: in the doctor's model test, have the model write `tools/check.sh` and run it; or run `setup.mjs --apply` with a config OpenClaw can't read → expected: the write is refused, and setup stops and says why / actual: both went through (reproduced with tests/openclaw-plugin.mjs and tests/openclaw-scripts.mjs; the new cases failed before the fix)
+- Source: Director-Driven-Development B90
+- Brief: Scope › Planned framework changes
+
+### B16 · Onboarding makes director/ in a way the guards refuse once they are loaded · done · S · agent · low
+- Touches: install.sh, ONBOARDING.md, selftest.sh, tests/openclaw-plugin.mjs, CHANGELOG.md
+- Repro: run onboarding in a project whose hooks are already loaded and that has no `director/` → expected: the folder and its README are made / actual: the command guard and the file guard refuse both
+- Source: Director-Driven-Development B85
+- Brief: Scope › Framework features
+
+### B15 · A write inside a substitution gets past the guards of director/ and .git · done · M · agent · med
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
+- Repro: give the command guard `echo $(rm director/notes.md)` or `echo $(cp x .git/config)` → expected: refused, as without the substitution / actual: it passed
+- Source: Director-Driven-Development B89
+- Brief: Scope › Planned framework changes
+
+### B14 · A session in OpenClaw can change another framework's plugin · done · S · agent · med
+- Touches: framework/.openclaw/plugin/core.js, tests/openclaw-plugin.mjs, CHANGELOG.md
+- Repro: with the App Director and Godot Director plugins in one gateway, have a session in an App Director project edit a file in OpenClaw's `extensions/godot-director` → expected: refused, as for `extensions/app-director` / actual: it passed
+- Source: Director-Driven-Development B86
+- Brief: Scope › Planned framework changes
+
+### B13 · Ways past the guards and the approval in OpenClaw, and writes into .git in both assistants · done · M · agent · high
+- Touches: framework/.openclaw/plugin/core.js, framework/.openclaw/plugin/index.js, framework/.claude/hooks/guard-commands.sh, framework/.claude/hooks/guard-protected.sh, tests/openclaw-plugin.mjs, selftest.sh, README.md, framework/.app-director/rules.md, CHANGELOG.md
+- Repro: in OpenClaw, run `bash "$R" "$A" S7 --hook --word ok --by prompt` with `R=tools/records.sh` and `A=approve` in the exec call's `env`; or write `.git/hooks/pre-commit` with a file tool or `cp`, in Claude Code too → expected: refused / actual: it ran, so an approval was forged or the commit gate was gone
+- Source: Director-Driven-Development B88
+- Brief: Scope › Planned framework changes
+
+### B12 · A push to main, a tag or a release combined with some commands doesn't ask · done · S · agent · med
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
+- Repro: give the command guard `git push origin main; bash -c "echo hi"`, `git tag v2 && echo $(date)` or `gh release create v2 --notes "$(cat n.md)"` → expected: it asks, as for `git push origin main` alone / actual: it passed, since each reading of the command cleared the ask an earlier reading had added
+- Source: Director-Driven-Development B84
+- Brief: Scope › Planned framework changes
 
 ### B11 · A shell command can change director/ when the project is in Windows' temp folder · done · S · agent · low
 - Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md

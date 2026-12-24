@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { ROOT, json, openclaw, options, slash, stateDir } from "./openclaw.mjs";
+import { agentId, agentsOf } from "./plugin/core.js";
 import { SCENARIOS, qualify } from "./qualify.mjs";
 
 const opt = options(["model", "build-anyway", "openclaw"], ["models", "accept-identity"]);
@@ -40,7 +41,7 @@ if (!version.ok) {
 }
 const agents = json(run(["config", "get", "agents", "--json"])) ?? {};
 const settings = json(run(["config", "get", "plugins", "--json"]))?.entries?.["app-director"] ?? {};
-const entries = agents.entries ?? {};
+const entries = Object.fromEntries(agentsOf({ agents }).map((a) => [a.id, a])); // ids as OpenClaw reads them, in lower case
 
 // The agents
 const isRole = (id) => /-(builder|reviewer|researcher)$/.test(id);
@@ -49,7 +50,7 @@ const mains = here.filter((id) => !isRole(id));
 if (mains.length) ok(`cwd: ${mains.join(", ")} works in this project`);
 else fail("no OpenClaw agent has this project as its cwd", SETUP);
 for (const id of mains) {
-  const lacks = ["builder", "reviewer", "researcher"].filter((r) => !here.includes(`${id}-${r}`) || !(entries[id].subagents?.allowAgents ?? agents.defaults?.subagents?.allowAgents ?? []).some((a) => a === "*" || a === `${id}-${r}`));
+  const lacks = ["builder", "reviewer", "researcher"].filter((r) => !here.includes(`${id}-${r}`) || !(entries[id].subagents?.allowAgents ?? agents.defaults?.subagents?.allowAgents ?? []).some((a) => a === "*" || agentId(a) === `${id}-${r}`));
   if (lacks.length) fail(`${id} can't start its ${lacks.join(", ")}`, SETUP); else ok(`agents: ${id} can start its builder, reviewer and researcher`);
 }
 const wrong = here.filter((id) => { const w = entries[id].workspace ?? agents.defaults?.workspace; return w && inside(w); });
