@@ -10,15 +10,16 @@
 # gate, and its config can turn them off. .git/info/exclude passes (ONBOARDING.md writes it).
 # In a prototype (PROTOTYPE.md at the root) it also blocks the gates, which are main's: .githooks/, .claude/,
 # tools/prototype.sh, tools/setup-clone.sh, .gitleaksignore and .gitleaks.toml.
-# The records (.app-director/rules.md › The human decides): a write under .app-director/state/records/ (the approvals)
-# is always blocked, and a write to the brief or the decisions is blocked from a subagent (its input has an agent_id), and
-# otherwise unless an approval of the human's no commit has used yet has lines for that file
+# The records (.app-director/rules.md › The human decides): a write under .app-director/state/records/ (the approvals), in
+# this checkout or another, is always blocked, and a write to the brief or the decisions is blocked from a subagent (its
+# input has an agent_id), and otherwise unless an approval of the human's no commit has used yet has lines for that file
 # (bash tools/records.sh open <path>). The brief and the decisions are the [records] brief and decisions paths of the
 # working copy's tools/check.cfg (product/brief.md and product/decisions.md by default), and, while tools/check.cfg
 # differs from the last commit, also the last commit's, which the record watch saves
 # (.app-director/state/records/claude/head-check.cfg): the commit gate reads the last commit's, so moving a path in an
 # uncommitted tools/check.cfg doesn't unguard the file it named. The defaults are guarded always, so a tools/check.cfg
 # changed where the watch didn't see it can't unguard a project that uses them.
+# Without record-paths.sh beside it, which reads the paths, it refuses every write but one that puts that file back.
 # It starts no other processes, except one records.sh run for a write to the brief or the decisions, and one cat for an
 # input longer than 64 KB (to read on to the path, or drain the rest).
 # framework-owned: replaced on upgrade.
@@ -32,7 +33,14 @@ if [ -f "$here/record-paths.sh" ]; then
   rp_need="$re"; rp_read   # the first 64 KB, where the path and agent_id are; on only while the path isn't there
 else
   IFS= read -r -d '' input || true
-  exit 0
+  [[ $input =~ $re ]] || exit 0
+  path="${BASH_REMATCH[2]//\\\\//}"
+  case "/$path" in
+    */../*) ;;
+    */.claude/hooks/record-paths.sh) exit 0 ;;   # putting it back
+  esac
+  echo "App Director: blocked: record-paths.sh is missing beside this hook, so it can't tell which files are director/, the records or .git. Put the file back first: 'git checkout HEAD -- .claude/hooks/record-paths.sh' (or upgrade App Director, which installs it again)." >&2
+  exit 2
 fi
 
 [[ $input =~ $re ]] || exit 0
@@ -75,8 +83,8 @@ if [ -f "$root/PROTOTYPE.md" ]; then
 fi
 
 # The records: the approvals are the human's, so their state is never written by a tool.
-case "$resolved" in
-  "$root/.app-director/state/records"|"$root/.app-director/state/records/"*)
+case "$resolved/" in   # in any checkout: another worktree's approvals are the human's too
+  */.[Aa][Pp][Pp]-[Dd][Ii][Rr][Ee][Cc][Tt][Oo][Rr]/[Ss][Tt][Aa][Tt][Ee]/[Rr][Ee][Cc][Oo][Rr][Dd][Ss]/*|*/[Aa][Pp][Pp]-[Dd][Ii]~[0-9]*/[Ss][Tt][Aa][Tt][Ee]/[Rr][Ee][Cc][Oo][Rr][Dd][Ss]/*)
     echo "App Director: blocked: .app-director/state/records/ holds the human's approvals, and no tool writes there. 'bash tools/records.sh status' says what it holds." >&2
     exit 2
     ;;
