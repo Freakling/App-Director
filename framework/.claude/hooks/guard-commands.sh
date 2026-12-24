@@ -1376,6 +1376,9 @@ fi
 lower "$raw"
 if [[ $LC == *'director\\'* || $LC == *'\\director'* ]]; then vps[${#views[@]}]=${vps[0]:-0}; views+=("${raw//\\\\//}"); fi
 
+# asks is set once, before the readings: a reason one reading adds stays when a later reading (a bash -c script, a
+# substitution) asks nothing, and a reason two readings name is printed once (ask() checks for it).
+asks=""        # what to ask, one phrase for each reason
 # Each reading goes through the rules below, one at a time, so a heredoc's state in one reading can't carry
 # into another. A command with no continuation has one reading, the command itself.
 for ((vi = 0; vi < ${#views[@]}; vi++)); do
@@ -1413,7 +1416,6 @@ block() {
 # block them: it answers "ask" (the JSON at the end of this script), which Claude Code shows as its permission prompt, over any allow
 # rule, and the OpenClaw plugin as an approval request. Only the segment's own command is read, never another command's arguments.
 # What the guard can't tell (a variable for a branch, a folder that isn't there) asks too.
-asks=""        # what to ask, one phrase for each reason
 ask_dir="."    # the folder the command is in, after its cd; empty when the guard can't tell
 ask_branch=""  # the branch a checkout or switch earlier in the command goes to
 ask() { local t="${1//[\"\\]/}"; [[ "; $asks; " == *"; $t; "* ]] || asks+="${asks:+; }$t"; }

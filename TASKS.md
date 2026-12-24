@@ -4,9 +4,15 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T68 · B12 · R1
+**Next IDs:** T68 · B13 · R1
 
 ## Queue
+
+### B12 · A push to main, a tag or a release combined with some commands doesn't ask · done · S · agent · med
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
+- Repro: give the command guard `git push origin main; bash -c "echo hi"`, `git tag v2 && echo $(date)` or `gh release create v2 --notes "$(cat n.md)"` → expected: it asks, as for `git push origin main` alone / actual: it passed, since each reading of the command cleared the ask an earlier reading had added
+- Source: Director-Driven-Development B84
+- Brief: Scope › Planned framework changes
 
 ### B11 · A shell command can change director/ when the project is in Windows' temp folder · done · S · agent · low
 - Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md

@@ -5627,6 +5627,10 @@ asks_case ask "$dir" 'git push origin main' PowerShell
 asks_case ask "$dir" 'git tag v2' PowerShell
 asks_case pass "$dir" 'git push origin topic' PowerShell
 asks_case 'exit 2' "$dir" 'git push --force origin main'
+# B12: a reason from one reading of a command is kept when another reading (a bash -c or a $(...)) asks nothing more; a block still wins.
+for c in 'git push origin main; bash -c "echo hi"' 'git tag v2 && echo $(date)' 'gh release create v2 --notes "$(cat n.md)"'; do asks_case ask "$dir" "$c"; done
+asks_case pass "$dir" 'git status; bash -c "echo hi"'
+asks_case 'exit 2' "$dir" 'git push origin main; bash -c "git reset --hard"'
 mkdir -p "$dir/director/art" "$dir/src"; : > "$dir/director/notes.md"
 for c in 'rm -rf director/art' 'rm director/notes.md' 'rm -rf ./director' 'rm -rf dir*' 'rm -rf ./*' 'rm -rf .' 'cd director && rm notes.md' 'cd src && rm -rf ../director' \
   'mv director/notes.md src/' 'mv src director/' 'cp src/a director/' 'cp -t director src/a' 'echo x > director/notes.md' 'echo x >> ./director/notes.md' 'echo x>director/notes.md' 'cat src/a | tee director/b' \
