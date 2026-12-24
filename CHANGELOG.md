@@ -19,6 +19,8 @@ Each entry lists what changed. **Upgrade steps** at the end of an entry cover bo
   - **Upgrade steps:** none in Claude Code. With OpenClaw, install the plugin again, since it holds copies of the guard scripts: run the `openclaw plugins install` command that `node .openclaw/setup.mjs` prints, then `openclaw gateway restart`.
 - **A push to main, a tag or a release that shares a command with other commands asks you first.** The command guard kept its ask only for the first reading of a command, so `git push origin main; bash -c "echo hi"`, `git tag v2 && echo $(date)` and `gh release create v2 --notes "$(cat n.md)"` passed. The ask now holds across every reading, and a block still wins over an ask.
   - **Upgrade steps:** none in Claude Code. With OpenClaw, install the plugin again, since it holds copies of the guard scripts: run the `openclaw plugins install` command that `node .openclaw/setup.mjs` prints, then `openclaw gateway restart`.
+- **The privacy page and the README say what OpenClaw keeps outside your repository:** the plugin, and a folder with the app's path, its agent's id, the time of its last session, the git name and email its commits use, and your models' test results. All of it stays on your machine.
+  - **Upgrade steps:** none.
 
 ## 1.17.1 (2026-12-24)
 
