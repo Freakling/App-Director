@@ -1,0 +1,23 @@
+{
+  "id": "app-director",
+  "name": "App Director",
+  "description": "Gives an agent that works in an App Director project the project's rules, and runs the project's guards on its tool calls.",
+  "categories": ["other"],
+  "contracts": {
+    "conversationAccess": ["read"]
+  },
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "buildAnyway": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "Models (provider/model) that may build although they haven't passed the doctor's test."
+      }
+    }
+  }
+}

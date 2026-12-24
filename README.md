@@ -4,7 +4,7 @@
 
 **Make the app you designed, with AI doing the building and you staying the director.**
 
-A workflow for small apps (web, mobile and desktop), new or already in development. You decide what the app does, how it should feel and what gets built next. The AI builds, tests and keeps the records. Designed to work with any AI coding assistant that reads `AGENTS.md`. Built and tested on Claude Code; other assistants are untested. Everything lives in your app's own git repository.
+A workflow for small apps (web, mobile and desktop), new or already in development. You decide what the app does, how it should feel and what gets built next. The AI builds, tests and keeps the records. Designed to work with any AI coding assistant that reads `AGENTS.md`. Built and tested on Claude Code, and on OpenClaw on Windows; other assistants are untested. Everything lives in your app's own git repository.
 
 ## Part of Director-Driven Development
 
@@ -25,7 +25,7 @@ AI writes app code fast. Without structure, that speed goes wrong in familiar wa
 
 ## Install
 
-**Start here: write your product brief.** Before you install, describe your app in your own words in a copy of the [product brief template](https://raw.githubusercontent.com/Freakling/App-Director/v1.16.4/project/product/director-brief.md), saved as `product/director-brief.md` in your app. Fill in what you know and leave the rest blank. Then install: onboarding reads your brief and asks only what you left open.
+**Start here: write your product brief.** Before you install, describe your app in your own words in a copy of the [product brief template](https://raw.githubusercontent.com/Freakling/App-Director/v1.17.0/project/product/director-brief.md), saved as `product/director-brief.md` in your app. Fill in what you know and leave the rest blank. Then install: onboarding reads your brief and asks only what you left open.
 
 > You've read this far, so App Director may be what you're looking for. It's free and open source, and if it helps you build your app, a tip on Ko-fi or a sponsorship on GitHub helps me keep building it. I greatly appreciate your support.
 >
@@ -68,7 +68,7 @@ Either way, onboarding works out whether this is a new app, an existing app or a
 3. agrees with you who owns what;
 4. ends with one commit for you to approve.
 
-Afterwards, restart Claude Code so the new commands load. Each new clone later needs one command: `bash tools/setup-clone.sh`.
+With OpenClaw it also sets up the project's agents there, tests whether your model can follow the procedures, and ends when `node .openclaw/doctor.mjs` finds nothing to fix. Afterwards, restart Claude Code so the new commands load. Each new clone later needs one command: `bash tools/setup-clone.sh`.
 
 ### Upgrade
 
@@ -164,11 +164,21 @@ your-app/
 ├── .claude/agents/             builder (builds each item in a fresh context) · reviewer and researcher (read-only)
 ├── .claude/hooks/              runs the fast tier before a turn ends, for a session that changed code;
 │                               records your approval of a summary and blocks the assistant from
-│                               recording one; blocks risky git commands; says at session start when the
+│                               recording one; blocks risky git commands, and asks you before a push to main, a tag, a
+│                               release or a change of git's settings; says at session start when the
 │                               project is behind the latest release, and lists the processes
 │                               an ended session left behind
-└── .claude/settings.json       permissions, hooks, timeouts
+├── .claude/settings.json       permissions, hooks, timeouts
+│
+│  App Director's, OpenClaw adapter: updated on upgrade
+├── .openclaw/setup.mjs         sets up the project's agents in OpenClaw: yours, the builder, the reviewer, the researcher
+├── .agents/skills/             the same skills, copied from the Claude Code adapter by the installer
+├── .openclaw/doctor.mjs        checks the setup, and tests whether a model can follow the procedures
+└── .openclaw/plugin/           gives sessions in the project the rules, runs the same guards and records your typed
+                                approval of a summary; setup.mjs installs it into OpenClaw
 ```
+An app gets the adapters you choose: `install.sh --tools claude` (the default), `openclaw`, `claude,openclaw`, or `none` for the core only.
+
 Machine-local and gitignored: `.app-director/state/` (check cache) and `.claude/settings.local.json`.
 
 ### The rules, briefly
@@ -180,7 +190,7 @@ The full rules are in `.app-director/rules.md`, and the assistant reads them eve
 - **Logic lives in the logic layer, not the UI.** Screens display state and call services. They never fetch data directly or hold business logic. The check fails when they do.
 - **No secrets in source.** Credentials live in `.env` files (gitignored) and platform secrets. The check (gitleaks) fails when a credential is found in the working tree; the pre-commit hook also scans staged changes. A false positive can be allowlisted with a fingerprint in `.gitleaksignore` and a reason in `product/decisions.md`, with the human's approval.
 - **Done means the check passes,** and the work is committed only with your approval.
-- **Guarded git:** in Claude Code, force-push, `reset --hard`, `--no-verify` and other work-destroying commands are blocked by a hook.
+- **Guarded git:** in Claude Code and OpenClaw, force-push, `reset --hard`, `--no-verify` and other work-destroying commands are blocked by a hook.
 
 ### Context and token use
 
@@ -220,7 +230,7 @@ It exits 0 on pass, 1 on fail, and 3 when it can't run. It records each result w
 |---|---|
 | `ONBOARDING.md` | what the assistant follows to install or upgrade |
 | `install.sh` | copies files deterministically, keeps your edits, writes a manifest |
-| `framework/` | installed into each app: the tool-neutral core, plus `.claude/` for Claude Code |
+| `framework/` | installed into each app: the tool-neutral core, plus `.claude/` for Claude Code, whose skills the installer also copies for OpenClaw |
 | `project/` | seeds for the app's own files, copied only when missing |
 | `examples/todo-web/` | minimal worked example (no compiler required); used by `selftest.sh` |
 | `examples/scenarios.md` | prompts that verify workflow behaviour after framework changes |

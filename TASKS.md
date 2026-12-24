@@ -4,9 +4,70 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T60 · B9 · R1
+**Next IDs:** T68 · B10 · R1
 
 ## Queue
+
+### T67 · The doctor names a context window too small to build in · done · S · agent
+- Depends on: T66
+- Touches: framework/.openclaw/doctor.mjs, tests/openclaw-scripts.mjs
+- Done when: a model whose window is under 60,000 tokens fails the doctor, with the fix (test)
+- Source: Director-Driven-Development T362, found in the trial: with 32K, a session filled its window with the rules and the procedures and built nothing
+- Brief: -
+
+### T66 · One onboarding for Claude Code and OpenClaw · done · M · agent
+- Depends on: T65
+- Touches: ONBOARDING.md, README.md, SKILL.md, skills/app-director/SKILL.md, install.sh, selftest.sh, CHANGELOG.md
+- Done when: onboarding detects the assistants, confirms them, and for OpenClaw asks whether to print the config commands or apply them (check) · it ends with the doctor script passing (check)
+- Source: Director-Driven-Development T361
+- Brief: -
+
+### T65 · A doctor script verifies the OpenClaw setup and the model · done · M · agent
+- Depends on: T62, T63, T64
+- Touches: framework/.openclaw/doctor.mjs (new), framework/.openclaw/qualify.mjs (new), framework/.openclaw/plugin/core.js, framework/.openclaw/plugin/index.js, framework/.openclaw/plugin/openclaw.plugin.json, tests/openclaw-plugin.mjs, tests/openclaw-scripts.mjs, README.md, CHANGELOG.md
+- Done when: it reports the workspace outside the repo, `cwd`, skills found, guards active, git identity unchanged and a clean git status after a session, each with its fix (test) · it runs the qualification test, and a model that fails can't build unless the user has set the override, which warns (test)
+- Source: Director-Driven-Development T360
+- Brief: -
+
+### T64 · Builder, reviewer and researcher as OpenClaw agents · done · M · agent
+- Depends on: T61
+- Touches: framework/.openclaw/setup.mjs (new), framework/.openclaw/openclaw.mjs (new), framework/.openclaw/plugin/core.js, framework/.openclaw/plugin/index.js, framework/.app-director/procedures/next-task.md, framework/.app-director/procedures/refresh-model-sizing.md, project/AGENTS.md, install.sh, tests/openclaw-plugin.mjs, tests/openclaw-scripts.mjs (new), selftest.sh, README.md, CHANGELOG.md
+- Done when: each role starts through `sessions_spawn` in the repo with the model for the item's size (test) · the reviewer and the researcher can't write files or run commands that do (test)
+- Source: Director-Driven-Development T359
+- Brief: -
+
+### T63 · Typing the approval word approves a records summary in OpenClaw · done · M · agent
+- Depends on: T61
+- Touches: framework/.openclaw/plugin/core.js, framework/.openclaw/plugin/index.js, framework/.app-director/procedures/design.md, install.sh, tests/openclaw-plugin.mjs, selftest.sh, README.md, CHANGELOG.md
+- Done when: the director's own typed approval is recorded, and a message from a subagent, a schedule or another session never is (test) · any other message withdraws an unused approval, as in Claude Code (test)
+- Source: Director-Driven-Development T358
+- Brief: -
+
+### B9 · A shell command can change files in director/ · done · S · agent · med
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
+- Repro: in an app, give the command guard `rm -rf director/x` → expected: refused, as a write there with the file tools is / actual: it passes, in Claude Code and in OpenClaw
+- Source: Director-Driven-Development B80
+- Brief: -
+
+### T62 · Pushes to main, tags, releases and git config ask the human first · done · M · agent
+- Depends on: T61
+- Touches: framework/.claude/hooks/guard-commands.sh, framework/.openclaw/plugin/core.js, framework/.app-director/rules.md, framework/.app-director/procedures/release.md, tests/openclaw-plugin.mjs, selftest.sh, README.md, CHANGELOG.md
+- Done when: the guard asks before each of the four, which Claude Code shows as a permission prompt and OpenClaw as an approval request that runs the command only on a yes (test) · reading git's settings and pushing another branch don't ask because of this rule (test)
+- Source: Director-Driven-Development T357
+- Brief: -
+
+### T61 · The OpenClaw plugin loads the rules and runs the guards · done · L · agent
+- Depends on: T60
+- Touches: framework/.openclaw/plugin/, install.sh, tests/openclaw-plugin.mjs, selftest.sh, README.md, CLAUDE.md, CHANGELOG.md
+- Done when: a session gets the app's `AGENTS.md`, the rules and the skill triggers (test) · a call the guard scripts refuse is refused in OpenClaw, also inside a subagent, and a guard that can't run blocks the call (test) · the plugin acts only for agents whose `cwd`, or workspace without one, is an App Director project (test)
+- Source: Director-Driven-Development T356
+- Brief: -
+
+### T60 · The installer takes the assistants to install for, OpenClaw among them · done · M · agent
+- Touches: install.sh, selftest.sh, ONBOARDING.md, README.md, CLAUDE.md, CHANGELOG.md
+- Done when: `install.sh --tools` takes `claude`, `openclaw`, both or `none`, installs only the chosen adapters, and an upgrade keeps the choice (test) · the selftest fails when a skill under `.agents/skills` differs from its Claude source, or the framework holds a second copy (test)
+- Source: Director-Driven-Development T355
+- Brief: -
 
 ### B8 · A push of main from a prototype worktree runs no check · done · S · agent · low
 - Touches: framework/.githooks/pre-push, framework/tools/prototype.sh, framework/.app-director/procedures/prototype.md, README.md, selftest.sh, CHANGELOG.md, TASKS.md

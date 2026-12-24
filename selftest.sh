@@ -1490,6 +1490,83 @@ expect_output "the upgrade reads the old version without the unreleased suffix" 
 expect_no_output "the # source line isn't read as a file" "no longer part of App Director" "$out"
 expect_no_output "the upgrade from an unreleased install closes without the snapshot line" "development snapshot" "$out"
 
+# --detect says which assistants it finds, and installs nothing.
+mkdir -p "$work/detect-app" "$work/detect-home/.openclaw" "$work/detect-bin"; git -C "$work/detect-app" init -q
+printf '#!/bin/sh\n' > "$work/detect-bin/claude"; chmod +x "$work/detect-bin/claude"
+out="$(HOME="$work/detect-home" CLAUDE_CONFIG_DIR= OPENCLAW_STATE_DIR= PATH="$work/detect-bin:/usr/bin:/bin" bash "$src/install.sh" --detect "$work/detect-app" 2>&1)"; expect_status "the installer detects assistants" 0 $? "$out"
+expect_output "it finds Claude Code by its program" "^claude: yes [(]claude is installed[)]$" "$out"
+expect_output "and OpenClaw by its folder" "^openclaw: yes [(].*/.openclaw exists[)]$" "$out"
+[ "$(ls -A "$work/detect-app")" = .git ] && ok "and installs nothing" || bad "and installs nothing" "$(ls -A "$work/detect-app")"
+out="$(HOME="$work" CLAUDE_CONFIG_DIR= OPENCLAW_STATE_DIR= PATH="/usr/bin:/bin" bash "$src/install.sh" --detect "$work/detect-app" 2>&1)"
+expect_output "it says when an assistant isn't there" "^openclaw: no$" "$out"
+# --tools picks the assistant adapters. OpenClaw's skills are copies of the Claude ones, made by the installer.
+tools_app="$work/tools-both"; new_repo "$tools_app"
+out="$(bash "$src/install.sh" --tools claude,openclaw "$tools_app" 2>&1)"; expect_status "installs for Claude Code and OpenClaw" 0 $? "$out"
+[ -f "$tools_app/.claude/settings.json" ] && [ -f "$tools_app/CLAUDE.md" ] && diff -r "$src/framework/.claude/skills" "$tools_app/.agents/skills" >/dev/null \
+  && ok "both adapters are there, and .agents/skills is the same as the Claude skills" \
+  || bad "both adapters are there, and .agents/skills is the same as the Claude skills" "$out$nl$(diff -r "$src/framework/.claude/skills" "$tools_app/.agents/skills" 2>&1)"
+[ ! -e "$src/framework/.agents/skills" ] && ok "the framework keeps one copy of the skills" \
+  || bad "the framework keeps one copy of the skills" "framework/.agents/skills exists: the installer makes it from framework/.claude/skills"
+grep -q "$(printf '\t').agents/skills/next-task/SKILL.md$" "$tools_app/.app-director/manifest" && grep -qxF '# tools claude openclaw' "$tools_app/.app-director/manifest" \
+  && grep -qxF '/.agents/skills/** text eol=lf' "$tools_app/.gitattributes" \
+  && ok "the manifest records the skills and the choice, and .gitattributes covers them" || bad "the manifest records the skills and the choice, and .gitattributes covers them" "$(head -n 4 "$tools_app/.app-director/manifest")"
+printf 'my own line\n' >> "$tools_app/.agents/skills/prune/SKILL.md"
+rm "$tools_app/.agents/skills/align/SKILL.md"
+out="$(bash "$src/install.sh" "$tools_app" 2>&1)"; expect_status "an upgrade without --tools runs" 0 $? "$out"
+expect_output "it keeps the earlier choice, and puts back only the missing skill" "1 new, 0 updated" "$out"
+grep -q 'my own line' "$tools_app/.agents/skills/prune/SKILL.md" && cmp -s "$src/framework/.claude/skills/align/SKILL.md" "$tools_app/.agents/skills/align/SKILL.md" \
+  && ok "and a skill the app changed stays as it is" || bad "and a skill the app changed stays as it is" "$out"
+
+claw_app="$work/tools-claw"; new_repo "$claw_app"
+out="$(bash "$src/install.sh" --tools=openclaw "$claw_app" 2>&1)"; expect_status "installs for OpenClaw alone" 0 $? "$out"
+[ ! -e "$claw_app/.claude" ] && [ ! -e "$claw_app/CLAUDE.md" ] && [ -f "$claw_app/.agents/skills/next-task/SKILL.md" ] && [ -f "$claw_app/AGENTS.md" ] \
+  && ok "OpenClaw alone gets the core and its skills, and no Claude files" || bad "OpenClaw alone gets the core and its skills, and no Claude files" "$(ls -A "$claw_app")"
+_guards_same=1
+for _g in guard-commands.sh guard-protected.sh record-approval.sh record-paths.sh record-watch.sh; do
+  cmp -s "$src/framework/.claude/hooks/$_g" "$claw_app/.openclaw/plugin/guards/$_g" || _guards_same=0
+done
+for _g in builder reviewer researcher; do cmp -s "$src/framework/.claude/agents/$_g.md" "$claw_app/.openclaw/plugin/roles/$_g.md" || _guards_same=0; done
+[ "$_guards_same" -eq 1 ] && [ ! -e "$src/framework/.openclaw/plugin/guards" ] && ok "the OpenClaw plugin gets copies of the guards, which have one source" \
+  || bad "the OpenClaw plugin gets copies of the guards, which have one source" "$(ls -R "$claw_app/.openclaw" 2>&1)"
+if command -v node >/dev/null 2>&1; then
+  mkdir -p "$claw_app/director"; mkdir -p "$work/not-a-project"
+  out="$(node "$src/tests/openclaw-plugin.mjs" "$claw_app" "$work/not-a-project" 2>&1)"; _rc=$?
+  printf '%s\n' "$out" | grep '^  ok ' || true
+  _n="$(printf '%s\n' "$out" | grep -c '^  ok ')"; passed=$((passed + _n))
+  [ "$_rc" -eq 0 ] && [ "$_n" -gt 0 ] && ok "the OpenClaw plugin loads the rules and runs the guards" \
+    || bad "the OpenClaw plugin loads the rules and runs the guards" "$(printf '%s\n' "$out" | grep -v '^  ok ')"
+  out="$(node "$src/tests/openclaw-scripts.mjs" "$claw_app" 2>&1)"; _rc=$?
+  printf '%s\n' "$out" | grep '^  ok ' || true
+  _n="$(printf '%s\n' "$out" | grep -c '^  ok ')"; passed=$((passed + _n))
+  [ "$_rc" -eq 0 ] && [ "$_n" -gt 0 ] && ok "the OpenClaw scripts do what they say" \
+    || bad "the OpenClaw scripts do what they say" "$(printf '%s\n' "$out" | grep -v '^  ok ')"
+else
+  printf '  skip  the OpenClaw plugin and scripts (needs Node)\n'
+fi
+core_app="$work/tools-none"; new_repo "$core_app"
+out="$(bash "$src/install.sh" --tools none "$core_app" 2>&1)"; expect_status "installs for no assistant" 0 $? "$out"
+[ ! -e "$core_app/.claude" ] && [ ! -e "$core_app/CLAUDE.md" ] && [ ! -e "$core_app/.agents" ] && [ ! -e "$core_app/.openclaw" ] && [ -f "$core_app/AGENTS.md" ] && [ -x "$core_app/tools/check.sh" ] \
+  && ok "--tools none installs the tool-neutral core only" || bad "--tools none installs the tool-neutral core only" "$(ls -A "$core_app")"
+plain_app="$work/tools-default"; new_repo "$plain_app"
+out="$(bash "$src/install.sh" "$plain_app" 2>&1)"
+[ -f "$plain_app/.claude/settings.json" ] && [ -f "$plain_app/CLAUDE.md" ] && [ ! -e "$plain_app/.agents" ] \
+  && ok "without --tools a new app gets the Claude Code adapter only" || bad "without --tools a new app gets the Claude Code adapter only" "$out"
+
+# An app from before --tools has no # tools line: it keeps the Claude adapter. Changing the choice removes
+# the adapter that isn't chosen any more, except a file the app changed.
+grep -v '^# tools ' "$plain_app/.app-director/manifest" > "$work/manifest-old" && cp "$work/manifest-old" "$plain_app/.app-director/manifest"
+out="$(bash "$src/install.sh" "$plain_app" 2>&1)"
+expect_output "an app from before --tools keeps the Claude adapter" "0 new, 0 updated" "$out"
+printf '# mine\n' >> "$plain_app/.claude/hooks/release-check.sh"
+out="$(bash "$src/install.sh" --tools openclaw "$plain_app" 2>&1)"; expect_status "changes the choice" 0 $? "$out"
+[ ! -e "$plain_app/.claude/settings.json" ] && [ -f "$plain_app/.claude/hooks/release-check.sh" ] && [ -f "$plain_app/.agents/skills/design/SKILL.md" ] \
+  && ok "the old adapter goes, apart from the file the app changed, and the new one arrives" \
+  || bad "the old adapter goes, apart from the file the app changed, and the new one arrives" "$out"
+out="$(bash "$src/install.sh" --tools codex "$core_app" 2>&1)"; expect_status "refuses an unknown tool" 1 $? "$out"
+expect_output "and names the ones it knows" "known: claude openclaw, none" "$out"
+out="$(bash "$src/install.sh" --tools none,claude "$core_app" 2>&1)"; expect_status "refuses none beside a tool" 1 $? "$out"
+out="$(cd "$core_app" && bash "$src/install.sh" --tools 2>&1)"; expect_status "refuses --tools without a value" 1 $? "$out"
+
 # Refuses a folder that isn't the repository root.
 mkdir -p "$snap_app/sub"
 out="$(bash "$src/install.sh" "$snap_app/sub" 2>&1)"
@@ -5485,6 +5562,57 @@ fi
 
 }
 
+part_asks() {
+echo "the command guard asks first"
+# The guard's "ask": a push to main, a tag, a release and git's settings. The repository is on main, with a topic branch and a tag.
+local dir="$work/asks" c out bad_cases="" n=0 where
+mkdir -p "$dir/sub" && (cd "$dir" && git init -q -b main && git_q commit -q --allow-empty -m one && git branch topic && git tag v1) >/dev/null 2>&1
+git -C "$dir" worktree add -q "$dir-topic" topic >/dev/null 2>&1
+asks_of() { # asks_of <folder> <command> [tool]: prints ask, pass or the exit code
+  local s="${2//\\/\\\\}" o rc; s="${s//\"/\\\"}"; s="${s//$'\n'/\\n}"
+  o="$(cd "$1" && printf '{"tool_name":"%s","tool_input":{"command":"%s"}}' "${3:-Bash}" "$s" | bash "$src/framework/.claude/hooks/guard-commands.sh" 2>/dev/null)"; rc=$?
+  if [ "$rc" -ne 0 ]; then echo "exit $rc"; elif [[ $o == *'"permissionDecision":"ask"'* ]]; then echo ask; else echo pass; fi
+}
+asks_case() { # asks_case <ask|pass> <folder> <command> [tool]
+  n=$((n + 1)); ( out="$(asks_of "$2" "$3" "${4:-Bash}")"; [ "$out" = "$1" ] || printf '%s, expected %s: %s\n' "$out" "$1" "$3" > "$work/asks-$n" ) &
+  [ $((n % 6)) -ne 0 ] || wait
+}
+for c in 'git push origin main' 'git push origin HEAD:main' 'git push origin topic:refs/heads/main' 'git push' 'git push origin' 'git push -u origin HEAD' \
+  'git push --all' 'git push --tags' 'git push origin v1' 'git push origin tag v1' 'git push origin refs/tags/v1' 'git push origin main 2>&1 | tail -2' \
+  'git status && git push origin main' 'GIT_TRACE=1 git push origin master' 'if true; then git push origin main; fi' 'bash -c "git push origin main"' \
+  'cd sub && git push' 'git switch main && git push' 'cd ../nowhere && git push' \
+  'git tag v2' 'git tag -a v2 -m x' 'git tag -d v1' 'git tag -f v1' 'git -C . tag v2' \
+  'gh release create v2' 'gh release delete v1 --yes' 'gh -R a/b release edit v1' 'gh api -X POST repos/a/b/releases' 'gh api repos/a/b/git/refs -f ref=refs/tags/v2' \
+  'git config user.name x' 'git config --global user.name x' 'git config --unset user.name' 'git config set user.name x' 'git config --add a.b c'; do asks_case ask "$dir" "$c"; done
+for c in 'git push origin topic' 'git push -u origin topic' 'git push origin HEAD:topic' 'git push --dry-run origin main' 'git switch -c new && git push -u origin HEAD' 'git status' \
+  'git tag' 'git tag -l' 'git tag --list "v*"' 'git tag -n' 'git tag --contains HEAD' 'gh release view v1' 'gh release list' 'gh api repos/a/b/releases' 'gh pr list' \
+  'git config user.name' 'git config --get user.name' 'git config --global --get user.name' 'git config -l' 'git config --list --show-origin' 'git config get user.name' 'git config user.name 2>/dev/null' \
+  'git commit -m "git push origin main, then git tag v2"' 'echo git push origin main' 'grep -rn "git tag" .'; do asks_case pass "$dir" "$c"; done
+asks_case pass "$dir-topic" 'git push'
+asks_case pass "$dir" 'cd ../asks-topic && git push'
+asks_case pass "$dir" 'git -C ../asks-topic push'
+asks_case ask "$dir-topic" 'git -C ../asks push'
+asks_case ask "$dir" 'git push origin main' PowerShell
+asks_case ask "$dir" 'git tag v2' PowerShell
+asks_case pass "$dir" 'git push origin topic' PowerShell
+asks_case 'exit 2' "$dir" 'git push --force origin main'
+mkdir -p "$dir/director/art" "$dir/src"; : > "$dir/director/notes.md"
+for c in 'rm -rf director/art' 'rm director/notes.md' 'rm -rf ./director' 'rm -rf dir*' 'rm -rf ./*' 'rm -rf .' 'cd director && rm notes.md' 'cd src && rm -rf ../director' \
+  'mv director/notes.md src/' 'mv src director/' 'cp src/a director/' 'cp -t director src/a' 'echo x > director/notes.md' 'echo x >> ./director/notes.md' 'echo x>director/notes.md' 'cat src/a | tee director/b' \
+  'touch director/new' 'mkdir -p director/new' "sed -i 's/a/b/' director/notes.md" 'dd if=a of=director/b' 'find director -name "*.md" -delete' 'curl -o director/x https://example.com' \
+  'git mv director/notes.md src/' 'git checkout -- director/notes.md' 'sudo rm -r director' 'bash -c "rm -rf director/art"' "rm -rf \"$dir/director/art\"" 'git status && rm -rf director'; do asks_case 'exit 2' "$dir" "$c"; done
+for c in 'ls director' 'cat director/notes.md' 'cp director/art/logo.png src/' 'cp -r director/art src' 'grep -rn x director > src/out.txt' "sed -n 1,5p director/notes.md" 'rm src/a' 'rm -rf src' 'rm -f *.tmp' 'mv src/a .' 'cd src && rm -rf *' \
+  'echo "rm -rf director"' 'git commit -m "docs: what director/ is for > see it"' 'git add director' 'git diff director' 'rm -rf node_modules/director' 'mkdir -p src/director' 'find . -name "*.tmp" -delete' 'cat director/notes.md 2>/dev/null'; do asks_case pass "$dir" "$c"; done
+for c in 'Remove-Item -Recurse -Force director\art' 'Set-Content -Path director/x.md -Value y' 'Move-Item director/notes.md src' 'Copy-Item src/a -Destination director' '"x" | Out-File director/x.md' 'ri director/notes.md'; do asks_case 'exit 2' "$dir" "$c" PowerShell; done
+for c in 'Get-Content director/notes.md' 'Copy-Item director/art/a.png src' 'Get-ChildItem director'; do asks_case pass "$dir" "$c" PowerShell; done
+wait
+bad_cases="$(cat "$work"/asks-[0-9]* 2>/dev/null)"
+[ -z "$bad_cases" ] && ok "the guard asks before a push to main, a tag, a release and a change of git's settings, not before reading them or pushing another branch, and keeps commands that write out of director/ ($n cases)" \
+  || bad "the guard asks before a push to main, a tag, a release and a change of git's settings, not before reading them or pushing another branch, and keeps commands that write out of director/" "$bad_cases"
+out="$(cd "$dir" && printf '{"tool_name":"Bash","tool_input":{"command":"git push origin main && git tag v2"}}' | bash "$src/framework/.claude/hooks/guard-commands.sh")"
+expect_output "it names each reason in one answer" '^\{"hookSpecificOutput":\{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"[^"]*push to main; create, move or delete the tag v2\."\}\}$' "$out"
+}
+
 part_security() {
 # --- security assessment --------------------------------------------------------------------------
 echo "security assessment"
@@ -8082,6 +8210,7 @@ gitleaks_setup
 part installer 2b-installer
 part snapshot 2b-snapshot
 part check_ts 2g-check-ts
+part asks 3b-asks
 part security 6-security
 part stories 6b-stories
 part session 4b-session
@@ -8091,13 +8220,13 @@ part main 2-installer
 wait
 passed=0; failed=0
 stopped=""
-for name in framework release orphans main installer snapshot check1 check2 check3 check4 check5 check_ts guard hooks session commit ui_design security stories prototype protospace records approvals; do
+for name in framework release orphans main installer snapshot check1 check2 check3 check4 check5 check_ts guard asks hooks session commit ui_design security stories prototype protospace records approvals; do
   if [ -f "$seg/count-$name" ]; then read -r p f status < "$seg/count-$name"; else p=0; f=1; status="no count"; fi
   passed=$((passed + p)); failed=$((failed + f))
   [ "$status" = 0 ] || { failed=$((failed + 1)); stopped="$stopped$nl  FAIL  the $name part stopped early ($status)"; }
 done
 cat "$seg"/1-framework "$seg"/1b-release "$seg"/1c-orphans "$seg"/2-installer "$seg"/2b-installer "$seg"/2b-snapshot \
-  "$seg"/2c-check1 "$seg"/2d-check2 "$seg"/2e-check3 "$seg"/2f-check4 "$seg"/2f2-check5 "$seg"/2g-check-ts "$seg"/3-guard "$seg"/4a-hooks "$seg"/4b-session "$seg"/4b-precommit \
+  "$seg"/2c-check1 "$seg"/2d-check2 "$seg"/2e-check3 "$seg"/2f-check4 "$seg"/2f2-check5 "$seg"/2g-check-ts "$seg"/3-guard "$seg"/3b-asks "$seg"/4a-hooks "$seg"/4b-session "$seg"/4b-precommit \
   "$seg"/5-ui-design "$seg"/6-security "$seg"/6b-stories "$seg"/7-prototype "$seg"/7b-protospace "$seg"/7c-records "$seg"/7d-approvals
 [ -z "$stopped" ] || printf '%s\n' "${stopped#"$nl"}"
 finish

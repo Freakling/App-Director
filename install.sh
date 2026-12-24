@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # App Director installer: installs the workflow into an app project, or upgrades it.
 #
-#   bash /path/to/App-Director/install.sh [--force] [project folder]
+#   bash /path/to/App-Director/install.sh [--tools claude,openclaw|none] [--force] [project folder]
+#   bash /path/to/App-Director/install.sh --detect [project folder]
 #
 # The project folder defaults to the current one and must be the root of a git repository
-# (--force skips that check).
+# (--force skips that check). --tools picks the assistant adapters: `claude` (the default), `openclaw`,
+# both with a comma between them, or `none` for the tool-neutral core only. An upgrade without it keeps
+# the choice of the earlier install. --detect installs nothing: it says which assistants it finds here.
 #
 # - framework/ is framework-owned and is copied on every run. A file you changed locally stays as
 #   it is. If this version changes that file too, the new version is written next to it as
@@ -17,6 +20,12 @@
 #   unreleased changes, its first line says "+ unreleased (<commit>)"; the source commit is on a
 #   "# source" line whenever the source is a git checkout.
 # Nothing is committed. Review with `git status` and `git diff`, then follow ONBOARDING.md.
+#
+# Adapter files are the assistant's own paths: `.claude/` and `CLAUDE.md` for Claude Code, `.openclaw/` and
+# `.agents/skills/` for OpenClaw. The skills have one source, framework/.claude/skills: the installer copies
+# them to `.agents/skills`, where OpenClaw finds them. The guards have one source too, framework/.claude/hooks:
+# the OpenClaw plugin gets copies in `.openclaw/plugin/guards`, and of the agents in `.openclaw/plugin/roles`. To add another assistant, add its files under
+# framework/ and project/, its name to known_tools and its paths to list_files.
 
 set -eu
 
@@ -27,17 +36,36 @@ tab="$(printf '\t')"
 nl='
 '
 
-force=0; target="."
+known_tools="claude openclaw"
+tools=""; force=0; target="."; detect=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --tools)
+      [ "$#" -gt 1 ] || { echo "install: --tools needs a value (known: $known_tools, none)" >&2; exit 1; }
+      tools="$2"; shift 2 ;;
+    --tools=*) tools="${1#--tools=}"; shift ;;
     --force) force=1; shift ;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    --detect) detect=1; shift ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) target="$1"; shift ;;
   esac
 done
 
 src="$(cd "$(dirname "$0")" && pwd)"
 dest="$(cd "$target" && pwd)"
+if [ "$detect" -eq 1 ]; then
+  # One line per assistant: its name, yes or no, and what says so. Onboarding shows it to the human to confirm.
+  found() { # found <name> <program> <the user's folder for it> <paths in the project...>
+    _name="$1"; _program="$2"; _home="$3"; shift 3; _why=""
+    command -v "$_program" >/dev/null 2>&1 && _why="$_program is installed"
+    [ -d "$_home" ] && _why="${_why:+$_why, }$_home exists"
+    for _p in "$@"; do [ -e "$dest/$_p" ] && _why="${_why:+$_why, }the project has $_p"; done
+    if [ -n "$_why" ]; then echo "$_name: yes ($_why)"; else echo "$_name: no"; fi
+  }
+  found claude claude "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" .claude CLAUDE.md
+  found openclaw openclaw "${OPENCLAW_STATE_DIR:-$HOME/.openclaw}" .openclaw .agents/skills
+  exit 0
+fi
 if [ "$src" = "$dest" ]; then
   echo "install: give the app project's folder, not the App Director folder." >&2
   exit 1
@@ -82,17 +110,41 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 : > "$tmp/old"
-old_version=""
+old_version=""; old_tools=""
 if [ -f "$dest/$manifest_rel" ]; then
   tr -d '\r' < "$dest/$manifest_rel" > "$tmp/manifest"
   old_version="$(sed -n 's/^# app-director //p' "$tmp/manifest" | head -n 1)"
   old_version="${old_version% + unreleased*}"
+  old_tools="$(sed -n 's/^# tools //p' "$tmp/manifest" | head -n 1)"
   grep -v '^#' "$tmp/manifest" > "$tmp/old" || true
 fi
+# An install from before --tools recorded no choice, and had the Claude Code adapter.
+[ -n "$tools" ] || tools="${old_tools:-claude}"
+tools="$(printf '%s' "$tools" | tr ',' ' ')"
+for tool in $tools; do
+  case " $known_tools none " in
+    *" $tool "*) ;;
+    *) echo "install: unknown tool '$tool' (known: $known_tools, none)" >&2; exit 1 ;;
+  esac
+done
+case " $tools " in
+  "  ") echo "install: --tools needs a value (known: $known_tools, none)" >&2; exit 1 ;;
+  " none ") ;;
+  *" none "*) echo "install: 'none' can't be combined with another tool" >&2; exit 1 ;;
+esac
+has_tool() { case " $tools " in *" $1 "*) return 0 ;; esac; return 1; }
 
-# list_files <folder>: all files under it, sorted.
+# list_files <folder>: its files, keeping the core and the chosen adapters only, sorted.
 list_files() {
-  (cd "$1" && "$FIND" . -type f | sed 's|^\./||' | LC_ALL=C "$SORT")
+  local path tool
+  (cd "$1" && "$FIND" . -type f | sed 's|^\./||' | LC_ALL=C "$SORT") | while IFS= read -r path; do
+    case "$path" in
+      .claude/*|CLAUDE.md) tool=claude ;;
+      .openclaw/*|.agents/*) tool=openclaw ;;
+      *) tool=core ;;
+    esac
+    case " core $tools " in *" $tool "*) printf '%s\n' "$path" ;; esac
+  done
 }
 
 # hash_paths <folder> <file of relative paths> [filters] → "hash<TAB>path" lines, one git call.
@@ -120,8 +172,22 @@ copy_list() {
 }
 
 # --- plan -----------------------------------------------------------------------------------------
+# What this version ships to this app: the core, the chosen adapters, and for OpenClaw a copy of the skills and the guards.
+ship="$tmp/ship"
+mkdir -p "$ship"
 list_files "$src/framework" > "$tmp/paths"
-hash_paths "$src/framework" "$tmp/paths" > "$tmp/new"
+copy_list "$src/framework" "$ship" "$tmp/paths"
+if has_tool openclaw; then
+  mkdir -p "$ship/.agents"
+  cp -R "$src/framework/.claude/skills" "$ship/.agents/skills"
+  mkdir -p "$ship/.openclaw/plugin/guards" "$ship/.openclaw/plugin/roles"
+  cp "$src/framework/.claude/agents/builder.md" "$src/framework/.claude/agents/reviewer.md" "$src/framework/.claude/agents/researcher.md" "$ship/.openclaw/plugin/roles/"
+  for guard in guard-commands.sh guard-protected.sh record-approval.sh record-paths.sh record-watch.sh; do
+    cp "$src/framework/.claude/hooks/$guard" "$ship/.openclaw/plugin/guards/$guard"
+  done
+  list_files "$ship" > "$tmp/paths"
+fi
+hash_paths "$ship" "$tmp/paths" > "$tmp/new"
 
 awk -F'\t' '$2 != "" && !seen[$2]++ { print $2 }' "$tmp/new" "$tmp/old" \
   | (cd "$dest" && while IFS= read -r path; do [ -f "$path" ] && printf '%s\n' "$path"; done) > "$tmp/present" || true
@@ -154,17 +220,18 @@ while IFS="$tab" read -r action rel; do
     update)   printf '%s\n' "$rel" >> "$tmp/copy"; updated_count=$((updated_count + 1)) ;;
     same)     same_count=$((same_count + 1)) ;;
     keep)     kept_local="$kept_local$nl    $rel" ;;
-    conflict) cp "$src/framework/$rel" "$dest/$rel.adir-new"; conflicts="$conflicts$nl    $rel" ;;
+    conflict) cp "$ship/$rel" "$dest/$rel.adir-new"; conflicts="$conflicts$nl    $rel" ;;
     remove)   rm -f "$dest/$rel"; removed="$removed$nl    $rel" ;;
     left)     left="$left$nl    $rel" ;;
   esac
 done < "$tmp/plan"
-copy_list "$src/framework" "$dest" "$tmp/copy"
+copy_list "$ship" "$dest" "$tmp/copy"
 
 mkdir -p "$dest/${manifest_rel%/*}"
 {
   printf '# app-director %s\n' "$label"
   if [ -n "$commit" ]; then printf '# source %s\n' "$commit"; fi
+  printf '# tools %s\n' "$tools"
   cat "$tmp/new"
 } > "$dest/$manifest_rel"
 
@@ -233,12 +300,16 @@ ensure_lines "$dest/.gitattributes" \
   "*.sh text eol=lf" "/.githooks/** text eol=lf" "/.app-director/** text eol=lf" \
   "/.claude/** text eol=lf" "/tools/check.sh text eol=lf" "/tools/setup-clone.sh text eol=lf" \
   "/tools/ui/** text eol=lf"
+if has_tool openclaw; then
+  ensure_lines "$dest/.gitattributes" "/.agents/skills/** text eol=lf" "/.openclaw/** text eol=lf"
+fi
 
 # --- report ---------------------------------------------------------------------------------------
 if [ -z "$old_version" ]; then action="installed $label"
 elif [ "$old_version" = "$version" ]; then action="$label reinstalled"
 else action="upgraded from $old_version to $label"; fi
 echo "App Director $action in $dest"
+echo "  assistants: $tools"
 echo "  framework files: $new_count new, $updated_count updated, $same_count unchanged"
 if [ -n "$kept_local" ]; then echo "  kept your changes (this version doesn't change these files):$kept_local"; fi
 if [ -n "$seeded" ]; then echo "  project files created:$seeded"; fi
