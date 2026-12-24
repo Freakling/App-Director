@@ -5581,10 +5581,19 @@ asks_case ask "$dir" 'git push origin main' PowerShell
 asks_case ask "$dir" 'git tag v2' PowerShell
 asks_case pass "$dir" 'git push origin topic' PowerShell
 asks_case 'exit 2' "$dir" 'git push --force origin main'
+mkdir -p "$dir/director/art" "$dir/src"; : > "$dir/director/notes.md"
+for c in 'rm -rf director/art' 'rm director/notes.md' 'rm -rf ./director' 'rm -rf dir*' 'rm -rf ./*' 'rm -rf .' 'cd director && rm notes.md' 'cd src && rm -rf ../director' \
+  'mv director/notes.md src/' 'mv src director/' 'cp src/a director/' 'cp -t director src/a' 'echo x > director/notes.md' 'echo x >> ./director/notes.md' 'echo x>director/notes.md' 'cat src/a | tee director/b' \
+  'touch director/new' 'mkdir -p director/new' "sed -i 's/a/b/' director/notes.md" 'dd if=a of=director/b' 'find director -name "*.md" -delete' 'curl -o director/x https://example.com' \
+  'git mv director/notes.md src/' 'git checkout -- director/notes.md' 'sudo rm -r director' 'bash -c "rm -rf director/art"' "rm -rf \"$dir/director/art\"" 'git status && rm -rf director'; do asks_case 'exit 2' "$dir" "$c"; done
+for c in 'ls director' 'cat director/notes.md' 'cp director/art/logo.png src/' 'cp -r director/art src' 'grep -rn x director > src/out.txt' "sed -n 1,5p director/notes.md" 'rm src/a' 'rm -rf src' 'rm -f *.tmp' 'mv src/a .' 'cd src && rm -rf *' \
+  'echo "rm -rf director"' 'git commit -m "docs: what director/ is for > see it"' 'git add director' 'git diff director' 'rm -rf node_modules/director' 'mkdir -p src/director' 'find . -name "*.tmp" -delete' 'cat director/notes.md 2>/dev/null'; do asks_case pass "$dir" "$c"; done
+for c in 'Remove-Item -Recurse -Force director\art' 'Set-Content -Path director/x.md -Value y' 'Move-Item director/notes.md src' 'Copy-Item src/a -Destination director' '"x" | Out-File director/x.md' 'ri director/notes.md'; do asks_case 'exit 2' "$dir" "$c" PowerShell; done
+for c in 'Get-Content director/notes.md' 'Copy-Item director/art/a.png src' 'Get-ChildItem director'; do asks_case pass "$dir" "$c" PowerShell; done
 wait
 bad_cases="$(cat "$work"/asks-[0-9]* 2>/dev/null)"
-[ -z "$bad_cases" ] && ok "the guard asks before a push to main, a tag, a release and a change of git's settings, and not before reading them or pushing another branch ($n cases)" \
-  || bad "the guard asks before a push to main, a tag, a release and a change of git's settings, and not before reading them or pushing another branch" "$bad_cases"
+[ -z "$bad_cases" ] && ok "the guard asks before a push to main, a tag, a release and a change of git's settings, not before reading them or pushing another branch, and keeps commands that write out of director/ ($n cases)" \
+  || bad "the guard asks before a push to main, a tag, a release and a change of git's settings, not before reading them or pushing another branch, and keeps commands that write out of director/" "$bad_cases"
 out="$(cd "$dir" && printf '{"tool_name":"Bash","tool_input":{"command":"git push origin main && git tag v2"}}' | bash "$src/framework/.claude/hooks/guard-commands.sh")"
 expect_output "it names each reason in one answer" '^\{"hookSpecificOutput":\{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"[^"]*push to main; create, move or delete the tag v2\."\}\}$' "$out"
 }

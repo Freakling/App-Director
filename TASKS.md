@@ -4,9 +4,15 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T63 · B9 · R1
+**Next IDs:** T63 · B10 · R1
 
 ## Queue
+
+### B9 · A shell command can change files in director/ · done · S · agent · med
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
+- Repro: in an app, give the command guard `rm -rf director/x` → expected: refused, as a write there with the file tools is / actual: it passes, in Claude Code and in OpenClaw
+- Source: Director-Driven-Development B80
+- Brief: -
 
 ### T62 · Pushes to main, tags, releases and git config ask the human first · done · M · agent
 - Depends on: T61

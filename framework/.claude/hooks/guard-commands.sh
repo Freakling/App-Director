@@ -26,6 +26,8 @@
 # Asks the human, instead of blocking, before a push to main, a tag, a GitHub release and a change of git's settings: see
 # "what the human is asked first".
 #
+# Also blocks commands and redirections that write, move or delete files in director/, the human's folder: see the section on it.
+#
 # Also blocks shell commands, Bash or PowerShell, that read credential files directly (.env and .env.<suffix>,
 # *.pem, *.key, ~/.ssh, git's credentials files, the gh CLI's hosts.yml) and the commands that print a stored
 # credential (gh auth token, gh auth status -t, git credential fill or get). This is a guardrail, not a
@@ -1313,6 +1315,10 @@ if [[ $tool == PowerShell || $pl == *"$x4"* ]]; then
   done
 fi
 
+# A Windows path with backslashes that names director/ is read with / too, since the words below lose a lone backslash.
+lower "$raw"
+if [[ $LC == *'director\\'* || $LC == *'\\director'* ]]; then vps[${#views[@]}]=${vps[0]:-0}; views+=("${raw//\\\\//}"); fi
+
 # Each reading goes through the rules below, one at a time, so a heredoc's state in one reading can't carry
 # into another. A command with no continuation has one reading, the command itself.
 for ((vi = 0; vi < ${#views[@]}; vi++)); do
@@ -1377,17 +1383,26 @@ ask_current() { # ask_current <folder>: asks when a push of the current branch g
   if [[ -z $b ]]; then ask "push a branch the guard can't name"
   elif ask_main "$b" "${1:-.}"; then ask "push to $b"; fi
 }
-ask_segment() {
-  local j=0 a dir name remote="" sub first="" pos=0 write=0 list=0 make=0 r
-  local -a v=() refs=()
-  # The words without redirections.
-  for ((; j < n; j++)); do
-    if [[ ${w[j]} =~ ^[0-9]*[\<\>]+(.*)$ ]]; then [[ -n ${BASH_REMATCH[1]} ]] || ((j++)); continue; fi
+# seg_words: v, the segment's words (w, n) without its redirections; m, how many; cw, the place of the command's name; outs, the
+# files its redirections write.
+seg_words() {
+  local j re='^([^<>]*[^<>0-9])?[0-9]*([<>]+)[|]?(.*)$'
+  v=(); outs=(); cw=0
+  for ((j = 0; j < n; j++)); do
+    if [[ ${w[j]} =~ $re ]]; then
+      [[ -n ${BASH_REMATCH[1]} ]] && v+=("${BASH_REMATCH[1]}")
+      [[ -n ${BASH_REMATCH[3]} ]] || ((j++))
+      [[ ${BASH_REMATCH[2]} == *'>'* ]] && outs+=("${BASH_REMATCH[3]:-${w[j]:-}}")
+      continue
+    fi
     v+=("${w[j]}")
   done
-  local m=${#v[@]}
-  j=0
-  while ((j < m)) && [[ ${v[j]} =~ ^([A-Za-z_][A-Za-z0-9_]*=.*|env|time|nohup|exec|command|sudo|timeout|xargs|nice|if|then|else|elif|do|while|until|!|-.*|[0-9]+(\.[0-9]+)?[smhd]?)$ ]]; do ((j++)); done
+  m=${#v[@]}
+  while ((cw < m)) && [[ ${v[cw]} =~ ^([A-Za-z_][A-Za-z0-9_]*=.*|env|time|nohup|exec|command|sudo|timeout|xargs|nice|if|then|else|elif|do|while|until|!|-.*|[0-9]+(\.[0-9]+)?[smhd]?)$ ]]; do ((cw++)); done
+}
+ask_segment() {
+  local j=$cw a dir name remote="" sub first="" pos=0 write=0 list=0 make=0 r
+  local -a refs=()
   ((j < m)) || return 0
   case ${v[j]} in
     cd|pushd|Set-Location|sl|chdir) ask_cd "${v[j+1]:-}" "$ask_dir"; ask_dir="$ask_to"; return 0 ;;
@@ -1496,6 +1511,90 @@ ask_segment() {
         esac
         ((write)) && ask "change git's settings"
       fi ;;
+  esac
+  return 0
+}
+
+# --- director/, the human's folder -----------------------------------------------------------------
+# guard-protected.sh keeps the file tools out of director/; these rules do the same for the commands that write, move or delete the
+# files they name, and for redirections. Reading there passes. Not read: a path in a variable, and what a script or an interpreter
+# does by itself.
+dir_root=""
+dir_abs() { # dir_abs <path>: DA, the path from the root, in the Git Bash form, with . and .. applied (lower case where case is ignored)
+  local p="${1//\\//}" seg out="" IFS=/
+  [[ $p =~ ^([A-Za-z]):(/.*)?$ ]] && p="/${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+  case "${OSTYPE:-}" in msys*|cygwin*|darwin*) lower "$p"; p="$LC" ;; esac
+  set -f
+  for seg in $p; do case $seg in ''|.) ;; ..) out="${out%/*}" ;; *) out+="/$seg" ;; esac; done
+  set +f
+  DA="$out"
+}
+# dir_hit <path> [deep]: whether the path is director/ or in it, a glob that matches it included. With deep (a command that takes a
+# folder with all it holds), the project's folder and those above it count too.
+dir_hit() {
+  local p="${1//\\//}" first
+  [[ -n $p && $p != -* && $p != *'$'* && $p != '~'* ]] || return 1
+  [[ -n $dir_root ]] || { dir_abs "${CLAUDE_PROJECT_DIR:-$PWD}"; dir_root="$DA"; }
+  case $p in
+    /*|[A-Za-z]:*) ;;
+    *) if [[ -z $ask_dir ]]; then [[ $p =~ (^|/)director(/|$) ]]; return; fi
+       case $ask_dir in /*|[A-Za-z]:*) p="$ask_dir/$p" ;; *) p="$PWD/$ask_dir/$p" ;; esac ;;
+  esac
+  dir_abs "$p"
+  if [[ $DA != "$dir_root"/* ]]; then [[ -n ${2:-} && ( $dir_root == "$DA" || $dir_root == "$DA"/* ) ]]; return; fi
+  first="${DA#"$dir_root"/}"
+  if [[ $first == */* ]]; then first="${first%%/*}"; elif [[ $first == *[*?[]* && -z ${2:-} ]]; then return 1; fi
+  [[ director == $first ]]
+}
+MSG_DIRECTOR="director/ is the human's personal workspace: read files there for context, never write, move or delete them"
+dir_segment() {
+  local a c j last="" deep="" dest="" flags="" win=0
+  for a in ${outs[@]+"${outs[@]}"}; do dir_hit "$a" && block "$MSG_DIRECTOR"; done
+  ((cw < m)) || return 0
+  lower "${v[cw]}"; c="${LC##*[/\\]}"; c="${c%.exe}"
+  case $c in
+    git)
+      for ((j = cw + 1; j < m; )); do case ${v[j]} in -C|-c|--git-dir|--work-tree|--namespace) ((j += 2)) ;; -*) ((j++)) ;; *) break ;; esac; done
+      case ${v[j]:-} in rm|mv|checkout|restore) ;; *) return 0 ;; esac
+      for a in "${v[@]:j+1}"; do dir_hit "$a" && block "$MSG_DIRECTOR"; done ;;
+    rm|rmdir|unlink|shred|mv|remove-item|ri|del|erase|rd|move-item|mi|move|rename-item|rni|ren)
+      case $c in rm|rmdir|unlink|shred) ;; *) deep=1 ;; esac
+      for a in "${v[@]:cw+1}"; do [[ $a == --recursive || $a =~ ^-[a-zA-Z]*[rR][a-zA-Z]*$ ]] && deep=1; done
+      for a in "${v[@]:cw+1}"; do
+        a="${a%,}"
+        if [[ $c == mv || $c == mo* || $c == mi ]] && [[ $a == . || $a == ./ || $a == .. || $a == ../ ]]; then continue; fi   # the folder it moves to
+        dir_hit "$a" "$deep" && block "$MSG_DIRECTOR"
+      done ;;
+    tee|touch|mkdir|truncate|chmod|chown|patch|new-item|ni|md|set-content|sc|add-content|ac|clear-content|clc|out-file|tee-object)
+      for a in "${v[@]:cw+1}"; do dir_hit "$a" && block "$MSG_DIRECTOR"; done ;;
+    sed|perl)
+      for a in "${v[@]:cw+1}"; do [[ $a == --in-place* || $a =~ ^-[a-zA-Z0-9]*i ]] && deep=1; done
+      [[ -n $deep ]] && for a in "${v[@]:cw+1}"; do dir_hit "$a" && block "$MSG_DIRECTOR"; done ;;
+    cp|ln|install|rsync|scp|copy-item|cpi|copy)
+      for ((j = cw + 1; j < m; j++)); do
+        a="${v[j]}"; lower "$a"
+        case $LC in
+          -t|--target-directory|-destination) dest="${v[j+1]:-}"; ((j++)) ;;
+          --target-directory=*) dest="${a#*=}" ;;
+          -*) ;;
+          *) last="$a" ;;
+        esac
+      done
+      dir_hit "${dest:-$last}" && block "$MSG_DIRECTOR" ;;
+    dd) for a in "${v[@]:cw+1}"; do [[ $a == of=* ]] && dir_hit "${a#of=}" && block "$MSG_DIRECTOR"; done ;;
+    curl|wget|tar|unzip|invoke-webrequest|iwr|expand-archive)
+      for ((j = cw + 1; j < m; j++)); do
+        lower "${v[j]}"
+        case $c:$LC in
+          curl:-o|curl:--output|curl:--output-dir|wget:-o|wget:-p|wget:--output-document|tar:-c|tar:--directory|unzip:-d|*:-outfile|*:-destinationpath)
+            dir_hit "${v[j+1]:-}" && block "$MSG_DIRECTOR" ;;
+          tar:-*c*f|tar:c*f) dir_hit "${v[j+1]:-}" && block "$MSG_DIRECTOR" ;;
+          *:--output=*|*:--output-document=*|*:--directory=*) dir_hit "${v[j]#*=}" && block "$MSG_DIRECTOR" ;;
+        esac
+      done ;;
+    find)
+      for a in "${v[@]:cw+1}"; do [[ $a == -delete || $a == rm || $a == mv ]] && deep=1; done
+      [[ -n $deep ]] && for a in "${v[@]:cw+1}"; do dir_hit "$a" && block "$MSG_DIRECTOR"; done ;;
   esac
   return 0
 }
@@ -2183,6 +2282,8 @@ gp_g="${hst//[\"\']/}"; gp_g="${gp_g//\\/ }"
 isbash=0; [[ $bare_g =~ (^|[^[:alnum:]_.-])([Bb][Aa])?[Ss][Hh]([[:space:]]|$) ]] && isbash=1
 [[ $gp_g =~ (^|[^[:alnum:]_.-])([Bb][Aa])?[Ss][Hh](\.[Ee][Xx][Ee])?([[:space:]]|$) ]] && isbash=1   # T294: behind a Windows path, with .exe
 # A gh command (quotes removed, as the shell reads it) is read for the gh auth token rule too (B39).
+lower "$real"; isdir=0
+[[ $LC == *director* || $LC =~ (^|[^[:alnum:]_.-])(rm|rmdir|mv|remove-item|ri|del|erase|rd|move-item|mi|move)[[:space:]] ]] && isdir=1
 gh_pre=0; [[ ${real//[\"\'\\]/} =~ (^|[^[:alnum:]_.-])gh[[:space:]] ]] && gh_pre=1
 # T334: a command that names records.sh (quotes removed, in any case) is read for the records.sh rule below, whatever runs it
 # (./tools/records.sh approve has no bash in front).
@@ -2214,7 +2315,7 @@ if ((!isgit)) && [[ $real == *'$('* || ( $tool != PowerShell && ( $real == *'`'*
 fi
 
 # B49: a view of a substitution in a command that isn't git's (vhang) is read by the hang rules only; no rule below judges it.
-((${vhang[vi]:-0} == 0)) && ((isgit || isbash || gh_pre || cnv || isrec)) || continue
+((${vhang[vi]:-0} == 0)) && ((isgit || isbash || gh_pre || cnv || isrec || isdir)) || continue
 
 seg='[^;&|]*'   # the destructive git rules are below the decoding of the command (B33)
 
@@ -2629,6 +2730,7 @@ gitflag '--ext' && block "--ext-diff runs a configured external command"
 outre='^(/|~|[A-Za-z]:|\$[A-Za-z_{])|(^|/)\.\.(/|$)'
 dotsre='(^|/)\.\.(/|$)'
 IFS=';&|' read -r -d '' -a gsegs <<<"$fcode" || true
+ask_dir="."; ask_branch=""   # each reading starts in the same folder
 for gs in "${gsegs[@]}"; do
   # In a git command, an unquoted brace expansion ({a,b} or {a..b}) or $IFS spells a word the parsing
   # below never sees (--{force,}, -{D,}, x$IFS--force). git's own @{...} (HEAD@{1}, @{u}..HEAD) is no
@@ -2692,6 +2794,8 @@ for gs in "${gsegs[@]}"; do
       fi
     fi
   fi
+  seg_words
+  ((isdir)) && dir_segment
   ask_segment
   # T334: git cherry-pick, revert, rebase and am make commits without the pre-commit hook, so the record gate never judges
   # them. They are blocked where git is the command the segment runs (after VAR=x, env, command, time, nohup, exec, sudo
