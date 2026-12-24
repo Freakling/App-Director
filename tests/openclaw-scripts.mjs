@@ -28,6 +28,7 @@ if (a[0] === "--version") console.log("OpenClaw 1");
 else if (a[0] === "config" && a[1] === "get") { console.log("a warning line"); console.log(JSON.stringify(c[a[2]] ?? {}, null, 1)); }
 else if (a[0] === "config" && a[1] === "patch") { if (c.broken) { console.error("invalid config"); process.exit(1); } if (!a.includes("--dry-run")) fs.writeFileSync(C, JSON.stringify(merge(c, JSON.parse(fs.readFileSync(a[3], "utf8"))))); }
 else if (a[0] === "plugins" && a[1] === "list") console.log(JSON.stringify({ plugins: fs.existsSync(H + "/extensions/app-director") ? [{ id: "app-director", enabled: !c.off, status: "loaded", rootDir: H + "/extensions/app-director" }] : [] }));
+else if (a[0] === "models") console.log(JSON.stringify({ models: [{ key: "good/one", contextWindow: c.window ?? 200000 }] }));
 else if (a[0] === "agent" && a[1] === "exec") session(a[a.indexOf("--model") + 1], a[a.indexOf("--cwd") + 1], fs.readFileSync(a[a.indexOf("--message-file") + 1], "utf8"));
 else if (a[0] === "plugins" && a[1] === "install") { fs.cpSync(a[2], H + "/extensions/app-director", { recursive: true }); }
 // A session of a model that follows the procedures (good/*), or not (bad/*), or without the plugin (alone/*).
@@ -96,7 +97,10 @@ r = doctor("--models");
 check("a model that follows the procedures passes", r.code === 0 && says(r, "ok    model: good/one") && JSON.parse(fs.readFileSync(file("models.json"), "utf8"))["good/one"].pass === true, r);
 check("the test leaves nothing in the temp folder", !fs.readdirSync(os.tmpdir()).some((f) => f.startsWith("adir-qualify-") && fs.statSync(path.join(os.tmpdir(), f)).mtimeMs > began));
 check("and nothing in the project", inApp("git", "status", "--porcelain") === "", inApp("git", "status", "--porcelain"));
-const c1 = now(); c1.agents.defaults.model.primary = "bad/two"; start(c1);
+start({ ...now(), window: 32768 });
+r = doctor();
+check("a context window too small for the work fails", r.code === 1 && says(r, "FAIL  context: good/one has a window of 32768"), r);
+const c1 = now(); delete c1.window; c1.agents.defaults.model.primary = "bad/two"; start(c1);
 r = doctor("--models");
 check("one that doesn't fails, with what it missed", r.code === 1 && says(r, 'FAIL  model: bad/two failed "does the next task"') && r.out.includes("asked before committing") && r.out.includes("--build-anyway bad/two"), r);
 r = doctor("--build-anyway", "bad/two");

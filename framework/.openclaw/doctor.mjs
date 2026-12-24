@@ -116,8 +116,12 @@ for (const model of todo) {
   save("models.json", results);
 }
 if (todo.length) console.log("");
+// The rules, the procedures and OpenClaw's own prompt take about 40,000 tokens before an item's work starts, and OpenClaw
+// summarises the conversation well before the window is full.
+const windows = json(run(["models", "list", "--json"]))?.models ?? [];
 for (const model of new Set([...used, ...todo])) {
-  const r = results[model];
+  const r = results[model], size = windows.find((m) => m.key === model)?.contextWindow;
+  if (size && size < 60000) fail(`context: ${model} has a window of ${size} tokens; a session that builds an item fills it and never gets done`, "give it 64K or more, in the model's server and in OpenClaw's contextWindow for it, or use another model");
   if (r?.pass) { ok(`model: ${model} follows the procedures (tested ${r.date})`); continue; }
   const why = r ? `failed "${r.failed}" on ${r.date}: ${r.missed.join(", ")}` : "hasn't been tested";
   if (allowed.includes(model)) warn(`model: ${model} ${why}; it builds anyway, because you set buildAnyway`, "expect it to miss steps of the procedures, and review what it does closely");

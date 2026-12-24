@@ -4,9 +4,16 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T67 · B10 · R1
+**Next IDs:** T68 · B10 · R1
 
 ## Queue
+
+### T67 · The doctor names a context window too small to build in · done · S · agent
+- Depends on: T66
+- Touches: framework/.openclaw/doctor.mjs, tests/openclaw-scripts.mjs
+- Done when: a model whose window is under 60,000 tokens fails the doctor, with the fix (test)
+- Source: Director-Driven-Development T362, found in the trial: with 32K, a session filled its window with the rules and the procedures and built nothing
+- Brief: -
 
 ### T66 · One onboarding for Claude Code and OpenClaw · done · M · agent
 - Depends on: T65
