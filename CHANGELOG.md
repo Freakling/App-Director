@@ -2,7 +2,7 @@
 
 Each entry lists what changed. **Upgrade steps** at the end of an entry cover both framework fixes and app-owned file updates (AGENTS.md, TASKS.md, product/brief.md), so every project reaches the same capability level after upgrading. Onboarding carries them out; the fast upgrade mode runs only these steps, and the full mode also re-checks everything as if newly installed.
 
-## Unreleased
+## 1.17.2 (2026-12-24)
 
 - **A model under test can't rewrite the check it is tested with, and setup stops when OpenClaw can't read its config.** In the doctor's model test, writes to `tools/` are refused, so a model can't replace `tools/check.sh` with one that passes. `setup.mjs` stops with OpenClaw's reason when it can't read the config, instead of planning from an empty one; it matches an existing agent's id in any case, as the doctor now does too, and refuses a role's id (`<id>-builder` and so on) that another project's agent already uses.
   - **Upgrade steps:** none in Claude Code. With OpenClaw, install the plugin again, since it holds copies of the guard scripts: run the `openclaw plugins install` command that `node .openclaw/setup.mjs` prints, then `openclaw gateway restart`.
