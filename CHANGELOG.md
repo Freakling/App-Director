@@ -2,12 +2,12 @@
 
 Each entry lists what changed. **Upgrade steps** at the end of an entry cover both framework fixes and app-owned file updates (AGENTS.md, TASKS.md, product/brief.md), so every project reaches the same capability level after upgrading. Onboarding carries them out; the fast upgrade mode runs only these steps, and the full mode also re-checks everything as if newly installed.
 
-## Unreleased
+## 1.17.1 (2026-12-24)
 
 - **Five ways past the approval gate for records, or a false block by it, are closed.** A user stories file or a `tools/check.cfg` added after the gate is judged against an empty one (`Last validated: never`, comments and default settings are free), so deleting the settings and adding them back no longer switches anything off. A form feed or vertical tab before a section header no longer hides it from the judge. `.` and `..` in a configured record path are resolved, and a path that leaves the project isn't used: the default stays guarded, and `records.sh check` says so. The command guard now blocks a script path under `tools/` with a glob, `$`, backtick or brace also behind `timeout`, `nice`, `xargs` and similar, and as the command itself, and `bash -n +n`. The syntax check `bash -n tools/*.sh` passes.
-  - **Upgrade steps:** none.
+  - **Upgrade steps:** none in Claude Code. With OpenClaw, install the plugin again, since it holds copies of the guard scripts: run the `openclaw plugins install` command that `node .openclaw/setup.mjs` prints, then `openclaw gateway restart`.
 - **Shell commands no longer change files in `director/` in a project under Windows' temp folder.** Git Bash also calls that folder `/tmp`, and the command guard now knows both names.
-  - **Upgrade steps:** none.
+  - **Upgrade steps:** as above.
 
 ## 1.17.0 (2026-12-24)
 
