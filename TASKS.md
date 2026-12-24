@@ -4,9 +4,21 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T68 · B15 · R1
+**Next IDs:** T68 · B17 · R1
 
 ## Queue
+
+### B16 · Onboarding makes director/ in a way the guards refuse once they are loaded · done · S · agent · low
+- Touches: install.sh, ONBOARDING.md, selftest.sh, tests/openclaw-plugin.mjs, CHANGELOG.md
+- Repro: run onboarding in a project whose hooks are already loaded and that has no `director/` → expected: the folder and its README are made / actual: the command guard and the file guard refuse both
+- Source: Director-Driven-Development B85
+- Brief: Scope › Framework features
+
+### B15 · A write inside a substitution gets past the guards of director/ and .git · done · M · agent · med
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
+- Repro: give the command guard `echo $(rm director/notes.md)` or `echo $(cp x .git/config)` → expected: refused, as without the substitution / actual: it passed
+- Source: Director-Driven-Development B89
+- Brief: Scope › Planned framework changes
 
 ### B14 · A session in OpenClaw can change another framework's plugin · done · S · agent · med
 - Touches: framework/.openclaw/plugin/core.js, tests/openclaw-plugin.mjs, CHANGELOG.md

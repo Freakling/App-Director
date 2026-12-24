@@ -4,6 +4,10 @@ Each entry lists what changed. **Upgrade steps** at the end of an entry cover bo
 
 ## Unreleased
 
+- **A write inside a substitution no longer gets past `director/` and `.git`.** `echo $(rm director/notes.md)`, a backtick span, `<(...)`, nested ones, also in double quotes or an assignment, and PowerShell's `(...)` and `@(...)`, are refused as the same command alone is. Reading inside one still passes, and so does a message or single-quoted text that only names a write. A command that names `director/` or `.git`, or removes or moves files, and holds more than about 60 substitutions is refused.
+  - **Upgrade steps:** none in Claude Code. With OpenClaw, install the plugin again, since it holds copies of the guard scripts: run the `openclaw plugins install` command that `node .openclaw/setup.mjs` prints, then `openclaw gateway restart`.
+- **Onboarding can make `director/` with the guards loaded.** `install.sh --director` makes `director/` and its `README.md`, and `--director-ui` adds `director/ui/`, only where they are missing; nothing there is changed or removed. Onboarding runs it instead of writing there itself.
+  - **Upgrade steps:** none.
 - **Nothing but git itself changes `.git`.** The commit hooks and git's settings are there, so a session that wrote to it could turn the commit gate off. The file guard refuses the file tools and the command guard refuses commands and redirections that write, move or delete there, a stale `index.lock` included: you remove that one. Reading it, git's own commands, `bash tools/setup-clone.sh` and `.git/info/exclude` still work.
   - **Upgrade steps:** none in Claude Code. With OpenClaw, as below.
 - **A deploy to production asks you first**, each time: `vercel --prod`, `netlify deploy --prod`, also through `npx`, and a push to `gh-pages`, the three ways the release procedure deploys a web app. A preview deploy doesn't ask.

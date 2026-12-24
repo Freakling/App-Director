@@ -44,6 +44,8 @@ const cases = [
   // name, expected (true = refused), arguments of call, text the reason holds
   ["a plain command passes", false, ["exec", { command: "git status" }]],
   ["a command the guard refuses is refused", true, ["exec", { command: "git reset --hard" }], "blocked"],
+  ["onboarding's command that makes director/ passes", false, ["exec", { command: 'bash "$ADIR/install.sh" --director .' }]],
+  ["and the one that adds director/ui/", false, ["exec", { command: 'bash "$ADIR/install.sh" --director-ui .' }]],
   ["also in a subagent", true, ["exec", { command: "git reset --hard" }, { sessionKey: "agent:ddd:subagent:1" }], "blocked"],
   ["a workdir in the project passes", false, ["exec", { command: "git status", workdir: "product" }]],
   ["the guard reads the workdir", true, ["exec", { command: "cat approvals", workdir: ".app-director/state/records" }], "blocked"],

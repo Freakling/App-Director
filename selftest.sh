@@ -1501,6 +1501,23 @@ out="$(HOME="$work" CLAUDE_CONFIG_DIR= OPENCLAW_STATE_DIR= PATH="/usr/bin:/bin" 
 expect_output "it says when an assistant isn't there" "^openclaw: no$" "$out"
 # --tools picks the assistant adapters. OpenClaw's skills are copies of the Claude ones, made by the installer.
 tools_app="$work/tools-both"; new_repo "$tools_app"
+# B16: --director makes director/ and its README for onboarding, only where they are missing, and installs nothing. The guards let its
+# command through, exactly as ONBOARDING.md writes it (the assistant's own writes there are refused).
+dir_app="$work/director-app"; mkdir -p "$dir_app"
+out="$(bash "$src/install.sh" --director "$dir_app" 2>&1)"; expect_status "makes director/ without installing" 0 $? "$out"
+[ -s "$dir_app/director/README.md" ] && [ ! -e "$dir_app/director/ui" ] && [ "$(ls -A "$dir_app")" = director ] \
+  && ok "--director makes director/ and its README, and nothing else" || bad "--director makes director/ and its README, and nothing else" "$(ls -AR "$dir_app")"
+echo "my own" > "$dir_app/director/README.md"; echo sketch > "$dir_app/director/notes.md"
+out="$(cd "$dir_app" && bash "$src/install.sh" --director-ui . 2>&1)"; expect_status "adds director/ui/ when asked" 0 $? "$out"
+[ -d "$dir_app/director/ui" ] && [ "$(cat "$dir_app/director/README.md" "$dir_app/director/notes.md")" = "my own
+sketch" ] && ok "--director-ui adds director/ui/ and leaves what is in director/" || bad "--director-ui adds director/ui/ and leaves what is in director/" "$(ls -AR "$dir_app")"
+b16=""
+for c in "$(grep -o 'bash "\$ADIR/install\.sh" --director \.' "$src/ONBOARDING.md" | head -n 1)" "$(grep -o 'bash "\$ADIR/install\.sh" --director-ui \.' "$src/ONBOARDING.md" | head -n 1)"; do
+  [ -n "$c" ] || { b16="$b16; ONBOARDING.md lacks a command"; continue; }
+  c="${c//\"/\\\"}"
+  o="$(cd "$dir_app" && printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$c" | bash "$src/framework/.claude/hooks/guard-commands.sh" 2>&1)" && [ -z "$o" ] || b16="$b16; $c: $o"
+done
+[ -z "$b16" ] && ok "the command guard passes ONBOARDING.md's commands that make director/" || bad "the command guard passes ONBOARDING.md's commands that make director/" "$b16"
 out="$(bash "$src/install.sh" --tools claude,openclaw "$tools_app" 2>&1)"; expect_status "installs for Claude Code and OpenClaw" 0 $? "$out"
 [ -f "$tools_app/.claude/settings.json" ] && [ -f "$tools_app/CLAUDE.md" ] && diff -r "$src/framework/.claude/skills" "$tools_app/.agents/skills" >/dev/null \
   && ok "both adapters are there, and .agents/skills is the same as the Claude skills" \
@@ -5653,6 +5670,18 @@ for c in 'cat .git/config' 'cp .git/hooks/pre-commit src/' 'ls .git/hooks' 'grep
   'bash tools/setup-clone.sh' 'rm .gitignore' 'cp x .github/workflows/a.yml' 'echo x > .gitattributes' 'rm -r .githooks/old' 'cp x sub/repo.git' "find . -path ./.git -prune -o -name '*.tmp' -delete" "find . -name '*.tmp' -not -path './.git/*' -delete" \
   "sed -i 's/.git/x/' src/a" 'rsync -a src/ ../copy --exclude .git' 'echo /App-Director/ >> .git/info/exclude'; do asks_case pass "$dir" "$c"; done
 for c in 'Copy-Item x .git\hooks\pre-commit' 'Set-Content -Path .git/config -Value y' 'Remove-Item .GIT/hooks/pre-commit' "'x' > .git\\config"; do asks_case 'exit 2' "$dir" "$c" PowerShell; done
+# B15: a command inside a substitution writes as it does alone, so those rules read it too: $( ), backticks, <( ), nested and in double
+# quotes, in an assignment and after a cd. A read in one passes, and so does a message or single-quoted text that only names a write.
+for c in 'echo $(rm director/notes.md)' 'echo $(cp x .git/config)' 'x=$(rm director/notes.md)' 'echo `rm director/notes.md`' 'cat <(rm director/notes.md)' 'echo "a $(cp x .git/config) b"' \
+  'echo $(echo $(rm director/notes.md))' 'echo $(echo "$(rm director/notes.md)")' 'echo $(echo `touch .git/x`)' 'echo `echo \`rm director/notes.md\``' 'echo $(echo a > director/notes.md)' \
+  'cd director && echo $(rm notes.md)' 'cd director && x=$(touch new)' 'echo $(cd director && touch new)' "echo \$(bash -c 'rm director/notes.md')" 'timeout 60 echo $(mv director/a b)' \
+  $'cat <<EOF\n$(rm director/notes.md)\nEOF' 'git status && echo $(rm director/notes.md)'; do asks_case 'exit 2' "$dir" "$c"; done
+for c in 'echo $(cat director/notes.md)' 'x=$(ls director)' 'echo $(git rev-parse HEAD)' 'x=$(cat .git/config); echo "$x"' "echo '\$(rm director/notes.md)'" 'echo \$(rm director/notes.md)' 'echo ok # $(rm director/notes.md)' \
+  'git commit -m "docs: rm director/x in a substitution is blocked"' $'git commit -F - <<\'EOF\'\nfix: echo $(rm director/notes.md)\nEOF' $'git commit -m "$(cat <<\'EOF\'\nfix: `rm director/x` and $(cp x .git/config)\nEOF\n)"' \
+  $'cat > notes.md <<\'EOF\'\necho $(rm director/notes.md)\nEOF' 'cp "$(cat director/list)" out.txt' 'cd director && cd .. && echo $(rm src/a)'; do asks_case pass "$dir" "$c"; done
+for c in 'Write-Output $(Remove-Item director/notes.md)' 'Write-Output (Remove-Item director/notes.md)' '$x = @(Remove-Item director/notes.md)' 'Write-Output "a $(Set-Content .git/config x)"'; do asks_case 'exit 2' "$dir" "$c" PowerShell; done
+for c in 'Write-Output (Get-Content director/notes.md)' "Write-Host ('del director/x')" '$x = (Get-ChildItem director).Count' 'if (Test-Path director/x) { Write-Output yes }'; do asks_case pass "$dir" "$c" PowerShell; done
+wait
 # A deploy to production asks (release.md: vercel --prod, netlify deploy --prod, a push to gh-pages); a preview doesn't.
 for c in 'npx vercel --prod' 'vercel deploy --prod' 'npx -y vercel@latest --prod' 'vercel --target=production' 'pnpm dlx vercel --prod' 'timeout 240 npx vercel --prod' 'npm run build && npx netlify deploy --prod --dir=dist' \
   'npx netlify-cli deploy -p' 'bash -c "npx vercel --prod"' 'git push origin gh-pages' 'git push origin HEAD:gh-pages' 'git push origin topic:refs/heads/gh-pages' 'git subtree push --prefix dist origin gh-pages'; do asks_case ask "$dir" "$c"; done

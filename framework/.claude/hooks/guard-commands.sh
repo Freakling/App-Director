@@ -236,7 +236,8 @@ cmt_start() {
 # sub_end <text> <start> [1]: sub_e is the index of the ) that closes a substitution whose text starts at <start>. Quoted strings
 # and escapes are skipped, so a ) inside them doesn't count. Returns 1 when it doesn't close, or when a double-quoted string
 # in it holds a substitution or a backtick. With a third argument of 1 (Bash, B43) a comment inside the substitution runs to its
-# line break, so a ) or a backtick in it closes nothing and starts nothing.
+# line break, so a ) or a backtick in it closes nothing and starts nothing. With sdeep=1 (B15: the director/ and .git rules,
+# which only need each substitution's text) a substitution or a backtick span inside it is passed over instead.
 sub_end() {
   local s="$1" j=$2 L=${#s} depth=1 c k cm=${3:-0} pb=0
   while ((j < L)); do
@@ -256,18 +257,29 @@ sub_end() {
         k=$((j + 1))
         while ((k < L)) && [[ ${s:k:1} != '"' ]]; do
           if [[ ${s:k:1} == "$sesc" ]]; then ((k++))
-          elif [[ ${s:k:1} == '`' || ${s:k:2} == '$(' ]]; then return 1; fi
+          elif [[ ${s:k:1} == '`' ]]; then ((sdeep)) && bt_skip "$s" "$k" || return 1; k=$bt_e
+          elif [[ ${s:k:2} == '$(' ]]; then ((sdeep)) && sub_end "$s" $((k + 2)) "$cm" || return 1; k=$sub_e; fi
           ((k++))
         done
         ((k < L)) || return 1
         j=$((k + 1)); continue ;;
-      '`') return 1 ;;
+      '`') ((sdeep)) && bt_skip "$s" "$j" || return 1; j=$bt_e ;;
       '(') ((depth++)) ;;
       ')')
         ((depth--))
         if ((depth == 0)); then sub_e=$j; return 0; fi ;;
     esac
     ((j++))
+  done
+  return 1
+}
+
+# bt_skip <text> <i>: sets bt_e to the backtick that closes the one at <i> (a backslash escapes the next character). 1 when none.
+bt_skip() {
+  local s="$1" k=$(($2 + 1))
+  local L=${#s}
+  while ((k < L)); do
+    case ${s:k:1} in '\') ((k += 2)) ;; '`') bt_e=$k; return 0 ;; *) ((k++)) ;; esac
   done
   return 1
 }
@@ -305,6 +317,10 @@ subst_cut() {
     if ((st > 0)); then
       sub_end "$s" "$st" "$cmtc" || return 1
       e=$sub_e; txt="${s:st:e-st}"
+    elif [[ $ch == '`' && $tool != PowerShell ]] && ((sdeep)); then
+      bt_skip "$s" "$i" || return 1
+      e=$bt_e; txt="${s:i+1:e-i-1}"   # a nested backtick span is written \` inside, and Bash reads it as `
+      str_swap "$txt" '\`' '`'; txt="$SW"
     elif [[ $ch == '`' && $tool != PowerShell ]]; then
       t="${s:i+1}"; [[ $t == *'`'* ]] || return 1
       txt="${t%%\`*}"; e=$((i + ${#txt} + 1))
@@ -962,6 +978,7 @@ body_kind() {
 }
 
 tab=$'\t'; cr=$'\r'
+MSG_SUBS="the command has more command substitutions than the guard reads in time"
 MSG_WRAP="the guard can't read the quoting of this command, which may hold a script a shell or PowerShell runs (or an encoded PowerShell command)"
 MSG_DEEP="shell wrappers nest deeper than the guard reads (four levels, such as bash -c inside sh -c)"
 MSG_VIEWS="the command runs more scripts in shells than the guard reads in time"
@@ -1340,8 +1357,9 @@ views=("$raw")
 # script a wrapper runs, and a substitution inside one. A view that is Bash text has 0.
 # The other per-view arrays and flags start empty too: a variable of the same name in the hook's environment would otherwise be
 # element 0 (an exported vhang=1 would skip every git rule, vcov=1 every loop). vdep is a view's wrapper depth, vcov its timeout bound,
-# vpx whether it is Bash text a POSIX shell runs, and vhang whether only the hang rules read it.
-vps=(); vdep=(); vcov=(); vpx=(); vhang=(); cn_all=""; hsubb=0
+# vpx whether it is Bash text a POSIX shell runs, vhang whether only the hang rules read it, and vdir and visd
+# the folder a substitution runs in and whether its command names director/ or .git (B15).
+vps=(); vdep=(); vcov=(); vpx=(); vhang=(); vdir=(); visd=(); cn_all=""; hsubb=0; sdeep=0
 [[ $tool == PowerShell ]] && vps[0]=1
 if [[ $tool == PowerShell ]]; then
   # PowerShell's line breaks are CR LF, CR and LF (B35). A backtick before a line break continues the line unless it's
@@ -2466,6 +2484,7 @@ lower "$real"; isdir=0
 # So is one that names .git (quotes in the name, a glob or the short name GIT~1 included), or that runs inside it.
 q="[\\\"']*"
 [[ $PWD == *[/\\].git* || $LC =~ \.$q[g]$q[i]$q[t]$q([^[:alnum:]_-]|$) || $LC =~ (^|[^[:alnum:]_])(git~[0-9]|\.[git]*[*?[]) ]] && isdir=1
+((${visd[vi]:-0})) && isdir=1   # B15: cd director && echo $(touch x) writes there, though the substitution names neither
 # A command that names a deploy tool of release.md is read for ask_deploy.
 isdep=0; [[ ${LC//[\"\'\\]/} =~ (vercel|netlify|(^|[^[:alnum:]_.-])(vc|ntl)[[:space:]]) ]] && isdep=1
 gh_pre=0; [[ ${real//[\"\'\\]/} =~ (^|[^[:alnum:]_.-])gh[[:space:]] ]] && gh_pre=1
@@ -2490,16 +2509,22 @@ cnv=0
 # these views are read by the rules that come before the git section. B52: a PowerShell command's $(...) gets the same views, for the
 # hang rules and the credential-read check, so a Bash command in it (bash -c 'c\at .env.local' inside $(...)) is read as the Bash
 # command it is. PowerShell has no backtick or <( >( substitution, so only $( counts there.
-if ((!isgit)) && [[ $real == *'$('* || ( $tool != PowerShell && ( $real == *'`'* || $real == *'<('* || $real == *'>('* ) ) ]]; then
-  hsubb=0
+# B15: when the command names director/ or .git, or removes or moves (isdir), a substitution's view is judged by every rule, as the
+# command is, so echo $(rm director/notes.md) is blocked as rm director/notes.md is. A substitution inside one is read too (sdeep),
+# and PowerShell's (...) and @(...) count. subv keeps each substitution's view, so it gets the folder its command is in (vdir).
+subv=()
+if ((!isgit)) && { [[ $real == *'$('* || ( $tool != PowerShell && ( $real == *'`'* || $real == *'<('* || $real == *'>('* ) ) ]] || { ((isdir)) && [[ $tool == PowerShell && $real == *'('* ]]; }; }; then
+  hsubb=0; sdeep=$isdir
   if subst_cut "$hst"; then
     for ((vn = 0; vn < sn; vn++)); do
-      ((${#views[@]} < 64)) || break
+      if ((${#views[@]} >= 64)); then ((isdir)) && block "$MSG_SUBS"; break; fi
       c="${subc[vn]}"; c="${c#"${c%%[![:space:]]*}"}"; c="${c%"${c##*[![:space:];]}"}"
       vdep[${#views[@]}]=${vdep[vi]:-0}; vcov[${#views[@]}]=${vcov[vi]:-0}; vpx[${#views[@]}]=${vpx[vi]:-0}; vps[${#views[@]}]=${vps[vi]:-0}; vhang[${#views[@]}]=1
+      if ((isdir)); then vhang[${#views[@]}]=0; subv[vn]=${#views[@]}; jesc "$c"; c="$je"; fi
       views+=("$c")
     done
   fi
+  sdeep=0
 fi
 
 # B49: a view of a substitution in a command that isn't git's (vhang) is read by the hang rules only; no rule below judges it.
@@ -2851,8 +2876,9 @@ if [[ ${hst//[\"\'\\]/} =~ (^|[^[:alnum:]_.-])(gh|credential)[[:space:]] ]]; the
 # B32: each substitution's text is read as a command of its own (a view), so git's rules judge the git inside it.
 if ((isgit)); then
   for ((vn = 0; vn < ${#subc[@]}; vn++)); do
-    ((${#views[@]} < 64)) || block "the command has more command substitutions than the guard reads in time"
+    ((${#views[@]} < 64)) || block "$MSG_SUBS"
     c="${subc[vn]}"; c="${c#"${c%%[![:space:]]*}"}"; c="${c%"${c##*[![:space:];]}"}"
+    subv[vn]=${#views[@]}
     vdep[${#views[@]}]=${vdep[vi]:-0}; vcov[${#views[@]}]=${vcov[vi]:-0}; vpx[${#views[@]}]=${vpx[vi]:-0}; vps[${#views[@]}]=${vps[vi]:-0}; views+=("$c")
   done
   # B37: a variable left in a git command's words, or in a body a shell runs, is judged where it stands (var_judge). B38: the
@@ -2918,7 +2944,8 @@ gitflag '--ext' && block "--ext-diff runs a configured external command"
 outre='^(/|~|[A-Za-z]:|\$[A-Za-z_{])|(^|/)\.\.(/|$)'
 dotsre='(^|/)\.\.(/|$)'
 IFS=';&|' read -r -d '' -a gsegs <<<"$fcode" || true
-ask_dir="."; ask_branch=""   # each reading starts in the same folder
+ask_dir="${vdir[vi]-.}"; ask_branch=""   # each reading starts in the same folder, a substitution's in its command's (B15)
+sdir=()
 for gs in "${gsegs[@]}"; do
   # In a git command, an unquoted brace expansion ({a,b} or {a..b}) or $IFS spells a word the parsing
   # below never sees (--{force,}, -{D,}, x$IFS--force). git's own @{...} (HEAD@{1}, @{u}..HEAD) is no
@@ -2928,6 +2955,8 @@ for gs in "${gsegs[@]}"; do
     [[ $gb =~ \{[^{}[:space:]]*(,|\.\.)[^{}[:space:]]*\} ]] && block "a brace expansion in a git command can spell a flag past this check"
     [[ $gs =~ \$\{?IFS ]] && block "\$IFS in a git command can split a word into a flag past this check"
   fi
+  gt="$gs"   # the folder each substitution in this segment runs in (B15)
+  while [[ $gt == *$'\x1a'* ]]; do gt="${gt#*$'\x1a'}"; sdir[${gt%%$'\x1b'*}]="$ask_dir"; done
   gs_braced="$gs"   # tool_run reads the braces, which the next line blanks
   gs="${gs//$brackets/ }"
   read -ra w <<<"$gs"
@@ -3159,6 +3188,7 @@ for gs in "${gsegs[@]}"; do
       esac ;;
   esac
 done
+for vn in ${subv[@]+"${!subv[@]}"}; do vdir[${subv[vn]}]="${sdir[vn]-$ask_dir}"; visd[${subv[vn]}]=$isdir; done
 done
 
 if [[ -n $asks ]]; then
