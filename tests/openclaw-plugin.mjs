@@ -16,7 +16,7 @@ fs.cpSync(plugin, home, { recursive: true });
 // Never the user's own OpenClaw, and not inside the plugin's folder, which is guarded by itself.
 const claw = fs.mkdtempSync(path.join(os.tmpdir(), "adir-claw-"));
 process.env.OPENCLAW_STATE_DIR = claw;
-const { agentOf, agentsOf, confirmOwner, fromPerson, judge, mayBuild, noteSession, projectOf, recordMessage, sessionContext, patchPaths, skillTriggers, readsOnly, runGuard, watchResult } = await import(pathToFileURL(path.join(home, "core.js")));
+const { agentOf, agentsOf, confirmOwner, fromPerson, judge, mayBuild, noteSession, projectOf, readings, recordMessage, sessionContext, patchPaths, skillTriggers, readsOnly, runGuard, watchResult } = await import(pathToFileURL(path.join(home, "core.js")));
 
 let failed = 0;
 const check = (name, pass, detail) => {
@@ -64,6 +64,20 @@ const cases = [
   ["nor from inside it", true, ["exec", { command: "cp ../x hooks/pre-commit", workdir: ".git" }], ".git"],
   ["another framework's test results are never written", true, ["write", { path: path.join(claw, "godot-director", "models.json"), content: "{}" }], "setup"],
   ["nor by a command either", true, ["exec", { command: "echo {} > ~/.openclaw/godot-director/models.json" }], "setup"],
+  // OpenClaw drops a stray </arg_value>> at a path's end, after the plugin has judged the call.
+  ["a stray </arg_value>> after a path doesn't hide the brief", true, ["write", { path: "product/brief.md</arg_value>>", content: "x" }], "blocked"],
+  ["nor director/", true, ["write", { path: "director/x.txt</arg_value>>", content: "x" }], "director/"],
+  ["nor director/ itself, behind an @", true, ["edit", { path: "@director</arg_value>>" }], "director/"],
+  ["nor .env", true, ["read", { path: ".env</arg_value>>" }], "credentials"],
+  ["nor OpenClaw's settings", true, ["write", { path: "~/.openclaw/openclaw.json</arg_value>>>", content: "{}" }], "setup"],
+  ["nor a flag at a command's end", true, ["exec", { command: "git reset --hard</arg_value>>" }], "blocked"],
+  ["nor a file at one", true, ["exec", { command: "cat .env</arg_value>>" }], "blocked"],
+  ["nor a command's workdir", true, ["exec", { command: "cat approvals", workdir: ".app-director/state/records</arg_value>>" }], "blocked"],
+  ["nor one in director/", true, ["exec", { command: "touch new", workdir: "director</arg_value>>" }], "director/"],
+  ["nor a reader's command that writes", true, ["exec", { command: "touch src/x.txt</arg_value>>" }, reviewer], "only read"],
+  ["a plain path with it passes", false, ["write", { path: "src/x.txt</arg_value>>", content: "x" }]],
+  ["and a plain command", false, ["exec", { command: "git status</arg_value>>", workdir: "product</arg_value>>" }]],
+  ["and a command that only names it", false, ["exec", { command: 'git grep -n "</arg_value>>" src' }]],
   ["an @ in front of a path doesn't hide director/", true, ["write", { path: "@director/x.txt", content: "x" }], "director/"],
   ["nor .env", true, ["read", { path: "@.env" }], "credentials"],
   ["nor does a file:// address", true, ["write", { path: pathToFileURL(path.join(app, "director", "x.txt")).href, content: "x" }], "director/"],
@@ -129,6 +143,11 @@ cases.forEach(([name, refused, , text], i) => {
 const asked = await call("exec", { command: "git push origin main" });
 check("a push to main asks the human, once", asked?.requireApproval?.allowedDecisions.join() === "allow-once,deny" && asked.requireApproval.description.includes("push to main")
   && asked.requireApproval.description.includes("git push origin main") && !asked.block, asked ?? "passed");
+const long = "echo " + "a".repeat(700) + " && git push origin main", cut = (await call("exec", { command: long }))?.requireApproval?.description ?? "";
+check("a command too long to show says so, after what it would do", cut.includes("push to main") && cut.includes(`${long.length} characters`) && cut.length <= 500, cut);
+const words = Array.from({ length: 8 }, (_, i) => `git tag ${"release-with-a-long-name-".repeat(3)}${i}`).join(" && ") + " && git push origin main", crowd = await call("exec", { command: words });
+check("one that would do more than the question can show is refused", crowd?.block === true && crowd.blockReason.includes("one at a time"), crowd ?? "passed");
+check("OpenClaw's other rewrite of a path, an odd office extension, is read too", [["a.docodex", "a.docx"], ["b.PPTcodex", "b.pptx"], ["c.xlsxcodex</arg_value>>", "c.xlsx"]].every(([given, meant]) => readings(app, given).includes(path.join(app, meant))));
 check("a push of another branch doesn't", (await call("exec", { command: "git push origin topic" })) === undefined);
 const deploy = await call("exec", { command: "npx vercel --prod" });
 check("so does a deploy to production", deploy?.requireApproval?.description.includes("deploy to production") === true && !deploy.block, deploy ?? "passed");

@@ -21,8 +21,8 @@
 # it). A script path under tools/ with a $, a backtick, a glob or a brace in it is blocked where a shell runs it or it is
 # the command itself (tool_run, below), since it can name records.sh. git cherry-pick, revert, rebase and am are blocked where
 # git is the command being run, since they make commits without the pre-commit hook, so the record gate never sees them. Not
-# read: those four after a wrapper's option whose value is a word (timeout -s KILL 60 git rebase). See "Records: the
-# approvals' state" and the rules after the bash script path.
+# read: those four after a wrapper's option whose value is another word than a signal or a buffer mode (sudo -u me git rebase).
+# See "Records: the approvals' state" and the rules after the bash script path.
 #
 # Asks the human, instead of blocking, before a push to main or gh-pages, a tag, a GitHub release, a change of git's settings
 # and a deploy to production with release.md's commands (vercel --prod, netlify deploy --prod): see
@@ -49,7 +49,8 @@
 #
 # A quoted script given to a shell or an interpreter (bash -c, sh -c, zsh -c, eval, powershell -Command, pwsh -c, cmd /c)
 # is a command of its own: each is read as one, and a script nested in one to four levels too (B34). See the section
-# "Shell wrappers" below. A wait loop in such a script is judged too, and a script under timeout 280 or less is bounded (B42).
+# "Shell wrappers" below. A script a shell reads from a heredoc or a here-string is read for its own wrappers as if it were typed
+# (B20). A wait loop in such a script is judged too, and a script under timeout 280 or less is bounded (B42).
 # The hang check also reads a C-style for ((...)) loop, PowerShell's do { } while or until, Start-Sleep, cmd's timeout /t, and a
 # command's substitutions, which run before a timeout above them starts, so the timeout doesn't bound them (B49). A PowerShell
 # command's $(...) is read the same way, for the hang check and the credential-read check (B52).
@@ -942,7 +943,22 @@ cfg_segment() {
 # PowerShell's -EncodedCommand, whose text is hidden from every rule.
 WRAP_MAX=4
 hre='(^|[^<])<<-?[[:space:]]*(\\?["'"'"']?)([A-Za-z_][A-Za-z0-9_]*)'
-wrap_gate='(^|[^[:alnum:]_-])((ba|z|da|k)?sh|eval|powershell|pwsh|cmd)(\.exe)?([[:space:];&|()<>]|$)'
+wrap_gate='(^|[^[:alnum:]_-])((ba|z|da|k)?sh|eval|powershell|pwsh|cmd)(\.exe)?([[:space:];&|()<>]|$)|(^|[^[:alnum:]_-])(source|\.)[[:space:]]+/dev/'
+# B20: what a shell reads from its stdin is a script it runs too: a heredoc (bash <<'E'), a here-string (bash <<< '...'), either one
+# piped into it (cat <<'E' | bash), or a heredoc a substitution prints (bash -c "$(cat <<'E' ...)"). wrap_bodies takes the bodies out
+# of a text, so a message's quotes pair with nothing, and marks where each was: x10 <n> x11 before its << and x12 <n> x13 in its
+# place. wrap_read finds the one a shell reads (win) and queues its text (wbq), which is then read for wrappers as the command is,
+# with the bodies in it, from the folder it runs in. The other rules read such a body where it stands (hsh, hbt), so only its
+# wrappers and its substitutions become views. A body a script file reads (bash tool.sh <<'E') is data, as it is for cat > file.
+# A << in a quoted string or a comment opens no heredoc, so the lines after it are read as commands (hdu marks the real ones).
+x10=$'\x10'; x11=$'\x11'; x12=$'\x12'; x13=$'\x13'
+wcat_re="^[[:space:]]*(\\\$\\(|<\\(|\`)[[:space:]]*cat[[:space:]]*$x10([0-9]+)$x11<<[^$nl]*$nl$x12[0-9]+$x13[[:space:]]*[)\`][[:space:]]*\$"
+wsub_re='director|\.git([^[:alnum:]_-]|$)|(^|[^[:alnum:]_.-])(rm|rmdir|mv|remove-item|ri|del|erase|rd|move-item|mi|move)[[:space:]]'
+wclose_re='^(\}|done|fi|esac)$'
+# wplain_re and wcd_re: a line of whole commands with plain quotes and no substitution, group, pipe, redirection, comment or mark, and a cd.
+# A plain line without a shell's name and a cd holds no wrapper and moves no folder, so wrap_read passes it over: a long body is mostly those.
+wplain_re='^([^"'"'"'\\$`(){}|<>#'"$x10$x12"']|[$][[:alnum:]_?@*!-]|"[^"\\$`]*"|'"'[^']*'"')*$'
+wcd_re='(^|[^[:alnum:]_-])(cd|pushd|chdir|set-location|sl)([[:space:]]|$)'
 # B39: a heredoc whose header (the text before <<, after its last ; & |) feeds a commit's or tag's message, and whose line
 # names no shell, is text no shell runs. A header that names a shell (bash, sh, eval, source...) feeds a script a shell runs.
 hmsg_re='(^|[^[:alnum:]_.-])[Gg][Ii][Tt](\.[Ee][Xx][Ee])?[[:space:]]+([^;&|]*[[:space:]])?(commit|tag)([[:space:]]|$)'
@@ -1003,11 +1019,11 @@ jesc() {
 # removed and each substitution kept as text, and moves i past it. Returns 1 when a quote, a substitution or an ANSI-C
 # string doesn't close, or an ANSI-C string has a numeric escape, which can spell any character.
 wrap_word() {
-  local c n k wpb=0
+  local c n k p wpb=0
   wv=""
   while ((i < L)); do
     c="${s:i:1}"
-    case $c in ' ' | $'\t' | "$nl" | ';' | '&' | '|' | '(' | ')') return 0 ;; esac
+    case $c in ' ' | $'\t' | "$nl" | ';' | '&' | '|' | '(' | ')' | "$x10") return 0 ;; esac
     if [[ $c == "$sesc" ]]; then
       n="${s:i+1:1}"
       # T294: a backslash path (C:\Git\bin\bash.exe) keeps its backslashes, so the shell's name is its last part
@@ -1021,26 +1037,30 @@ wrap_word() {
     fi
     case $c in
       "'")
-        k="${s:i+1}"; [[ $k == *"'"* ]] || return 1
-        k="${k%%"'"*}"; wv+="${k//\$/$x6}"; i=$((i + ${#k} + 2)) ;;   # a $ in single quotes is the script's own (B45)
+        while :; do   # a body inside the quotes is the string's own text (B20)
+          k="${s:i+1}"; p="${k%%"'"*}"
+          [[ $p == *"$x12"* ]] || break
+          p="${p%%"$x12"*}"; wrap_splice $((i + 1 + ${#p}))
+        done
+        [[ $k == *"'"* ]] || return 1
+        k="$p"; wv+="${k//\$/$x6}"; i=$((i + ${#k} + 2)) ;;   # a $ in single quotes is the script's own (B45)
       '"') wrap_dq || return 1 ;;
       '`')
         k="${s:i+1}"; [[ $k == *'`'* ]] || return 1
-        k="${k%%'`'*}"; wv+="\`$k\`"; i=$((i + ${#k} + 2)) ;;
+        k="${k%%'`'*}"; wrap_sub "$k"; wv+="\`$k\`"; i=$((i + ${#k} + 2)) ;;
       '$')
         n="${s:i+1:1}"
         if [[ $n == '(' ]]; then
           sub_end "$s" $((i + 2)) || return 1
-          wv+="${s:i:sub_e - i + 1}"; i=$((sub_e + 1))
+          wrap_sub "${s:i+2:sub_e-i-2}"; wv+="${s:i:sub_e - i + 1}"; i=$((sub_e + 1))
         elif [[ $n == "'" && $tool != PowerShell ]]; then
           wrap_ansi || return 1
         else wv+='$'; ((i++)); fi ;;
       '<' | '>')
-        if [[ ${s:i+1:1} == '(' && $tool != PowerShell ]]; then
-          sub_end "$s" $((i + 2)) || return 1
-          wv+="${s:i:sub_e - i + 1}"; i=$((sub_e + 1))
-        else wv+="$c"; ((i++)); fi ;;
-      *) if [[ ${s:i} =~ $wrun_word ]]; then k="${BASH_REMATCH[0]}"; wv+="$k"; i=$((i + ${#k}))
+        [[ ${s:i+1:1} == '(' && $tool != PowerShell ]] || return 0   # a redirection, which wrap_read reads (B20)
+        sub_end "$s" $((i + 2)) || return 1
+        wrap_sub "${s:i+2:sub_e-i-2}"; wv+="${s:i:sub_e - i + 1}"; i=$((sub_e + 1)) ;;
+      *) if [[ ${s:i:200} =~ $wrun_word ]]; then k="${BASH_REMATCH[0]}"; wv+="$k"; i=$((i + ${#k}))
          else wv+="$c"; ((i++)); fi ;;
     esac
   done
@@ -1074,11 +1094,12 @@ wrap_dq() {
     fi
     if [[ $c == '$' && $n == '(' ]]; then
       sub_end "$s" $((i + 2)) || return 1
-      wv+="${s:i:sub_e - i + 1}"; i=$((sub_e + 1))
+      wrap_sub "${s:i+2:sub_e-i-2}"; wv+="${s:i:sub_e - i + 1}"; i=$((sub_e + 1))
     elif [[ $c == '`' ]]; then
       k="${s:i+1}"; [[ $k == *'`'* ]] || return 1
-      k="${k%%'`'*}"; wv+="\`$k\`"; i=$((i + ${#k} + 2))
-    elif [[ ${s:i} =~ $wrun_dq ]]; then
+      k="${k%%'`'*}"; wrap_sub "$k"; wv+="\`$k\`"; i=$((i + ${#k} + 2))
+    elif [[ $c == "$x12" ]]; then wrap_splice "$i"   # a body inside the quotes is the string's own text (B20)
+    elif [[ ${s:i:200} =~ $wrun_dq ]]; then
       k="${BASH_REMATCH[0]}"; wv+="$k"; i=$((i + ${#k}))
     else
       wv+="$c"; i=$((i + 1))
@@ -1101,6 +1122,45 @@ wrap_ansi() {
   wv+="${k//\$/$x6}"; i=$((j + 1))
 }
 
+# wrap_splice <pos>: puts the body whose mark (x12) is at <pos> back into s, as it was written.
+wrap_splice() {
+  local k="${s:$1 + 1}"
+  k="${k%%"$x13"*}"
+  s="${s:0:$1}${hdb[k]}${hde[k]}$nl${s:$1 + 2 + ${#k}}"; L=${#s}
+}
+
+# hd_clean <text>: sets HC to the text with its marks gone and its bodies back in their places.
+hd_clean() {
+  local k
+  HC="$1"
+  while [[ $HC == *"$x10"* ]]; do k="${HC#*"$x10"}"; HC="${HC%%"$x10"*}${k#*"$x11"}"; done
+  while [[ $HC == *"$x12"* ]]; do k="${HC#*"$x12"}"; HC="${HC%%"$x12"*}${hdb[${k%%"$x13"*}]}${hde[${k%%"$x13"*}]}$nl${k#*"$x13"}"; done
+}
+
+# wrap_sub <text>: a substitution in a body a shell runs is a view when it holds a wrapper, or may write to director/ or .git. The
+# command's own substitutions are views already (B15, B32).
+wrap_sub() {
+  ((wb)) || return 0
+  [[ ${1//[\"\'\\]/} =~ $wrap_gate || $1 =~ $wsub_re ]] || return 0
+  hd_clean "$1"
+  wscripts+=("$HC"); wscov+=("${wbq_cov[wb]}"); wsposix+=(1); wsps+=("$wvps"); wsdir+=("$wdir")
+}
+
+# wrap_body <n>: queues heredoc body <n>, which a shell runs. An unquoted delimiter's body is read as the caller expands it: \$, \` and
+# \\ lose their backslash, and a backslash at a line's end joins the lines.
+wrap_body() {
+  local t="${hdb[$1]}"
+  if [[ -z ${hdq[$1]} && $t == *\\* ]]; then
+    t="${t//\\\\/$x2}"; t="${t//\\$nl/}"; t="${t//"$bs$dl"/$dl}"; t="${t//"$bs$bt"/$bt}"; t="${t//$x2/$bs}"
+  fi
+  wbq+=("$t"); wbq_dir+=("$wdir"); wbq_cov+=("$((wtc | ${wbq_cov[wb]}))"); wbq_ps+=("$wps")
+}
+# wrap_stdin: the script a shell that names none reads from its stdin (win: b<n> for body <n>, s<text> for a here-string).
+wrap_stdin() {
+  case $win in b*) wrap_body "${win#b}" ;; s*) wrap_push "${win#s}" ;; esac
+  return 0
+}
+
 # wrap_push <script>: a non-empty script goes to wscripts, and wtc (1 when its wrapper runs it under a timeout, B42) to wscov.
 # wpx is 1 when the wrapper is a POSIX shell or eval, whose script is Bash text (B44), and wsposix gets it with each script.
 # wps is 1 when the wrapper is PowerShell, whose script is PowerShell text (B55), and wsps gets it with each script.
@@ -1110,10 +1170,12 @@ wrap_ansi() {
 wrap_push() {
   if [[ -n $1 ]]; then
     local t
+    if [[ $1 =~ $wcat_re ]]; then wrap_body "${BASH_REMATCH[2]}"; return 0; fi   # bash -c "$(cat <<'E' ...)" (B20)
     lower "$1"; t="$LC"
     ((wpx)) || { t="${t//\$true/}"; t="${t//\$false/}"; t="${t//\$null/}"; }
     [[ $t =~ $outer_re ]] && block "$MSG_SHSCRIPT"
-    wscripts+=("$1"); wscov+=("$wtc"); wsposix+=("$wpx"); wsps+=("$wps"); wsdir+=("$wdir")
+    hd_clean "$1"
+    wscripts+=("$HC"); wscov+=("$((wtc | ${wbq_cov[wb]}))"); wsposix+=("$wpx"); wsps+=("$wps"); wsdir+=("$wdir")
   fi
   return 0
 }
@@ -1268,16 +1330,19 @@ ps_iex() {
 }
 
 # wrap_cmd: the words of one command (wcmd). A word that names a shell, eval, PowerShell or cmd takes the script its
-# arguments give it. A cd moves wdir, the folder the commands after it run in, as ask_segment moves ask_dir (B19). Returns 1 for
+# arguments give it, or else the one its stdin gives it (B20). A cd moves wdir, the folder the commands after it run in, as ask_segment moves ask_dir (B19). Returns 1 for
 # PowerShell's -EncodedCommand, whose text is hidden.
 wrap_cmd() {
-  local m j n=${#wcmd[@]} w base p sc pr iw
-  m=0
-  while ((m < n)) && [[ ${wcmd[m]} == '{' || ${wcmd[m]} =~ $pre_re ]]; do ((m++)); done
-  case ${wcmd[m]:-} in cd|pushd|Set-Location|sl|chdir) ask_cd "${wcmd[m+1]:-}" "$wdir"; wdir="$ask_to"; return 0 ;; esac
-  ((${vps[vi]:-0})) && psb_record
+  local m j n=${#wcmd[@]} w base p sc pr iw sin son wd="$wdir"
+  pre_end ${wcmd[@]+"${wcmd[@]}"}; m=$cw
+  case ${wcmd[m]:-} in *grep | rg) win="" ;; esac   # a search for a shell's name runs none
+  case ${wcmd[m]:-} in cd|pushd|Set-Location|sl|chdir) cd_to "$wdir" "${wcmd[@]:m+1}"; wdir="$ask_to"; return 0 ;; esac
+  if [[ -n $edir ]]; then ask_cd "$edir" "$wdir"; wdir="$ask_to"; fi
+  ((wvps)) && psb_record
   for ((m = 0; m < n; m++)); do
-    w="${wcmd[m]}"; base="${w##*/}"; base="${base##*\\}"
+    w="${wcmd[m]}"
+    case $w in *sh* | *eval* | *cmd* | *iex* | *expression* | *source | .) ;; *) continue ;; esac   # no other word can name one
+    base="${w##*/}"; base="${base##*\\}"
     wtc=0; tcov_before "$m" && wtc=1
     wpx=0; [[ $base =~ ^((ba|z|da|k)?sh)(\.exe)?$ || $base == eval ]] && wpx=1
     wps=0; [[ $base =~ ^(powershell|pwsh)(\.exe)?$ ]] && wps=1
@@ -1285,7 +1350,7 @@ wrap_cmd() {
     # wrapper when it starts a command, or follows a { (a script block, glued or not); an iex that is only an argument is text.
     # Its input is its argument: a pipeline into it (the command after a |) is blocked, as is any argument count but one (ps_iex).
     iw="${w##*\\}"; iw="${iw##*/}"; iw="${iw##*$brace_pat}"; iw="${iw%%$brace_pat*}"; lower "$iw"; iw="$LC"
-    if ((${vps[vi]:-0})) && [[ $iw == iex || $iw == invoke-expression ]] \
+    if ((wvps)) && [[ $iw == iex || $iw == invoke-expression ]] \
         && { ((m == 0)) || [[ $w == *'{'* || ${wcmd[m - 1]} == *'{' ]]; }; then
       ((m == 0 && wpipe)) && block "$MSG_IEX"
       ps_iex "$m"
@@ -1295,64 +1360,199 @@ wrap_cmd() {
     # B48: a shell or PowerShell name right after a word that only prints its words (echo, printf, Write-Output, Write-Host, write) is
     # text, as in echo PowerShell 'x'. Anywhere else it may run a script, so ssh host pwsh -c 'x', find -exec sh -c 'x' and
     # Start-Process powershell -ArgumentList 'x' are read as before.
-    pr=0; ((m > 0)) && [[ ${wcmd[m - 1]} =~ ^(echo|printf|write-output|write-host|write)$ ]] && pr=1
+    sin=0; pr=0; ((m > 0)) && [[ ${wcmd[m - 1]} =~ ^(echo|printf|write-output|write-host|write)$ ]] && pr=1
     if ((!pr)) && [[ $base =~ ^((ba|z|da|k)?sh)(\.exe)?$ ]]; then
+      # sin: the shell reads its script from stdin, as it does with no script file and no -c; son: -s says so, whatever follows.
+      sin=1; son=0
       for ((j = m + 1; j < n; j++)); do
         case ${wcmd[j]} in
-          --) break ;;
-          --rcfile | --init-file | -o | +o | -O | +O) ((j++)) ;;
+          -- | -) ((j + 1 < n && !son)) && { wrap_file "${wcmd[j + 1]}" || sin=0; }; break ;;
+          --rcfile | --init-file) ((j++)) ;;
           --*) ;;
-          [-+]*c*) ((j + 1 < n)) && wrap_push "${wcmd[j + 1]}"; break ;;
+          [-+]*c*) sin=0; [[ ${wcmd[j]} == *o ]] && ((j++)); ((j + 1 < n)) && wrap_push "${wcmd[j + 1]}"; break ;;
+          [-+]*o) [[ ${wcmd[j]} == -*s* ]] && son=1; ((j++)) ;;   # -o takes the next word, in a cluster too (-euo pipefail)
+          -*s*) son=1 ;;
           [-+]*) ;;
-          *) break ;;
+          *) ((son)) || wrap_file "${wcmd[j]}" || sin=0; break ;;
         esac
       done
+    elif [[ ( $base == source || $base == . ) && ${wcmd[m + 1]:-} == /dev/* ]]; then
+      wpx=1; wrap_file "${wcmd[m + 1]}" && sin=1
     elif ((!pr)) && [[ $base == eval ]]; then
       wrap_rest $((m + 1)); wrap_push "$sc"
     elif ((!pr)) && [[ $base =~ ^(powershell|pwsh)(\.exe)?$ ]]; then
+      sin=1   # with no script, or with - as its script, it reads stdin
       for ((j = m + 1; j < n; j++)); do
         w="${wcmd[j]}"; p="${w#[-/]}"
         if [[ $w == [-/]* && -n $p ]]; then
-          [[ command == "$p"* ]] && { wrap_rest $((j + 1)); wrap_push "$sc"; break; }
-          [[ file == "$p"* ]] && break
+          [[ command == "$p"* ]] && { wrap_rest $((j + 1)); [[ $sc == - ]] || { sin=0; wrap_push "$sc"; }; break; }
+          [[ file == "$p"* ]] && { [[ ${wcmd[j + 1]:-} == - ]] || sin=0; break; }
           [[ encodedcommand == "$p"* ]] && return 1
           continue
         fi
+        [[ $w == - ]] && break
+        sin=0
         [[ $w == *.ps1 ]] && break
         wrap_rest "$j"; wrap_push "$sc"; break
       done
     elif ((!pr)) && [[ $base =~ ^cmd(\.exe)?$ ]]; then
+      sin=1
       for ((j = m + 1; j < n; j++)); do
-        if [[ ${wcmd[j]} =~ ^/[ck]$ ]]; then wrap_rest $((j + 1)); wrap_push "$sc"; break; fi
+        if [[ ${wcmd[j]} =~ ^/[ck]$ ]]; then sin=0; wrap_rest $((j + 1)); wrap_push "$sc"; break; fi
       done
     fi
+    ((sin)) && wrap_stdin
   done
+  wdir="$wd"
   return 0
 }
+# wrap_file <word>: 0 when a shell given the word as its script file reads its stdin, or a heredoc the word prints (<(cat <<'E' ...)).
+wrap_file() {
+  case $1 in /dev/stdin | /dev/fd/0 | /proc/self/fd/0) return 0 ;; esac
+  [[ $1 =~ $wcat_re ]] && win="b${BASH_REMATCH[2]}"
+}
 
-# wrap_read <text>: the commands of the text, each one's words read as the shell reads them. wscripts gets the scripts the
-# shells run. Returns 1 when a quote or a substitution doesn't close, or a PowerShell command is encoded.
+# wrap_named <text> <1 when PowerShell text>: 0 when the text, its quotes removed, names a shell, eval, PowerShell or cmd. T294: a
+# backslash path reads as spaces too, so C:\Git\bin\bash.exe names bash. B60: a PowerShell text that names iex or Invoke-Expression is
+# read too (no Bash text does: iex isn't a Bash command), a module-qualified name (Microsoft.PowerShell.Utility\Invoke-Expression) as well.
+wrap_named() {
+  local t="${1//[\"\'\\]/}"
+  [[ $t =~ $wrap_gate ]] && return 0
+  (($2)) && [[ $t =~ $iex_gate || $1 =~ $iex_gate ]] && return 0
+  [[ $1 == *\\* ]] || return 1
+  t="${1//[\"\']/}"; t="${t//\\/ }"
+  [[ $t =~ $wrap_gate ]]
+}
+
+# wrap_bodies <text>: sets wtext to the text with its heredoc bodies marked (above), and adds each body to hdb, its delimiter's quote to
+# hdq and the line that ends it to hde. A heredoc that never closes keeps its text: a false block beats a miss.
+wrap_bodies() {
+  local line delim="" q="" body="" m
+  wtext="$1"
+  [[ $1 == *'<<'* ]] || return 0
+  wtext=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [ -n "$delim" ]; then
+      if [[ $line == *"$delim"* ]] && [ "${line#"${line%%[![:space:]]*}"}" = "$delim" ]; then
+        wtext+="$x12${#hdb[@]}$x13"
+        hdb+=("$body"); hdq+=("$q"); hde+=("$line")
+        delim=""; body=""
+      else body+="$line$nl"; fi
+      continue
+    fi
+    if [[ $line =~ $hre ]]; then
+      m="${BASH_REMATCH[0]}"; q="${BASH_REMATCH[2]}"; delim="${BASH_REMATCH[3]}"
+      line="${line%%"$m"*}${BASH_REMATCH[1]}$x10${#hdb[@]}$x11${m#"${BASH_REMATCH[1]}"}${line#*"$m"}"
+    fi
+    wtext+="$line$nl"
+  done <<<"$1"
+  wtext+="$body"
+}
+
+# wrap_more <n>: adds the next n lines of the text wrap_read reads (wl, from wln on) to s, and the one after a line that continues.
+wrap_more() {
+  local k
+  for ((k = 0; k < $1 && wln < ${#wl[@]}; wln++)); do
+    s+="${wl[wln]}$nl"
+    [[ ${wl[wln]} == *"$sesc" ]] || k=$((k + 1))
+  done
+  L=${#s}
+}
+# wrap_take: wrap_word, with more lines when the word doesn't close in those of s. What wrap_sub found in a word cut short is dropped.
+wrap_take() {
+  local i0=$i n0=${#wscripts[@]} more=1 k
+  until wrap_word; do
+    ((wln < ${#wl[@]})) || return 1
+    for ((k = ${#wscripts[@]} - 1; k >= n0; k--)); do unset "wscripts[k]" "wscov[k]" "wsposix[k]" "wsps[k]" "wsdir[k]"; done
+    i=$i0; wrap_more $more; more=$((more * 2))
+  done
+}
+
+# wrap_read <text> <folder> <1 when PowerShell text>: the commands of the text, each one's words read as the shell reads them, without
+# its redirections. wscripts gets the scripts the shells run. win is what the command being read gets on its stdin (wrap_stdin): its
+# own heredoc or here-string, or what the pipeline before it was given (wfeed), so cat <<'E' | tee x | bash runs the body; wlast is the
+# last one a command got, which a group hands on ({ cat <<'E' ... } | bash). In Bash a cd between ( and ) ends with them, so wdirs
+# keeps the folder each ( started in; the brackets of a case (a) cmd ;;) are its patterns' (wcase). Returns 1 when a quote or a substitution doesn't close, or a PowerShell command is encoded.
 wrap_read() {
-  local s="$1" L=${#1} i=0 c k i0 wv="" wcmd=() wsrc=() wpipe=0 wsep=""
-  # The runs of ordinary characters (no quote, escape, substitution or separator) a word or a double-quoted string takes whole.
+  local s="" L=0 i=0 c k i0 n fd wl=() wln=0 wv="" wcmd=() wsrc=() wpipe=0 wsep="" wvps=$3 win="" wfeed="" wlast="" hdu=() wdirs=() wcase=0
+  # The runs of ordinary characters (no quote, escape, substitution, mark or separator) a word or a double-quoted string takes whole.
   if [[ $tool == PowerShell ]]; then
-    sesc='`'; wrun_word='^[^[:space:];&|()<>$`'"'"'"]+'; wrun_dq='^[^"`$]+'
+    sesc='`'; wrun_word='^[^[:space:];&|()<>$`'"'"'"'"$x10"']+'; wrun_dq='^[^"`$'"$x12"']+'
   else
-    sesc='\'; wrun_word='^[^[:space:];&|()<>$`'"'"'"\\]+'; wrun_dq='^[^"\\$`]+'
+    sesc='\'; wrun_word='^[^[:space:];&|()<>$`'"'"'"\\'"$x10"']+'; wrun_dq='^[^"\\$`'"$x12"']+'
   fi
-  wscripts=(); wscov=(); wsposix=(); wsps=(); wsdir=(); wdir="${vdir[vi]-.}"
+  wdir="$2"
   # B60: the table of a PowerShell view's plain assignments (pt_n, pt_v), and the view's text for the checks psb_prep makes.
-  pt_n=(); pt_v=(); psb_prepped=0; psb_text="$s"
-  while ((i < L)); do
+  pt_n=(); pt_v=(); psb_prepped=0; psb_text="$1"
+  # s holds a line at a time, and more only while a word goes on: a character costs a walk of all of s, so a long text would cost its
+  # length squared.
+  while IFS= read -r c || [ -n "$c" ]; do wl+=("$c"); done <<<"$1"
+  while :; do
+    if ((i >= L)); then
+      if ((!wvps && !wpipe && ${#wcmd[@]} == 0)); then
+        while ((wln < ${#wl[@]})); do
+          c="${wl[wln]}"
+          case ${c//[\"\']/} in   # the two tests after it cost more, and few lines hold these letters
+            *sh* | *eval* | *cmd* | *source* | */dev/* | *cd* | *dir* | *location* | *sl*) if [[ $c =~ $wcd_re ]] || wrap_named "$c" 0; then break; fi ;;
+          esac
+          [[ $c =~ $wplain_re ]] || break
+          wln=$((wln + 1))
+        done
+      fi
+      ((wln < ${#wl[@]})) || break
+      s=""; i=0; wrap_more 1
+    fi
     c="${s:i:1}"
     case $c in
       ' ' | $'\t') ((i++)) ;;
-      "$nl" | ';' | '&' | '|' | '(' | ')') wsep="$c"; wrap_cmd || return 1; wpipe=0; [[ $c == '|' ]] && wpipe=1; wcmd=(); wsrc=(); ((i++)) ;;
+      "$nl" | ';' | '&' | '|' | '(' | ')')
+        # |& and &> end no command and no pipeline stage, and neither does a line break after a |
+        if [[ $c == '&' ]] && { [[ ${s:i+1:1} == '>' ]] || { ((i)) && [[ ${s:i-1:1} == '|' ]]; }; }; then ((i++)); continue; fi
+        if [[ $c == "$nl" ]] && ((wpipe && ${#wcmd[@]} == 0)); then ((i++)); continue; fi
+        wsep="$c"; [[ -n $win ]] || win="$wfeed"
+        wrap_cmd || return 1
+        wpipe=0; wfeed=""
+        [[ $c == '(' || ${wcmd[0]:-} == '{' ]] && [[ -z $win ]] && wlast=""
+        if [[ $c == '|' ]]; then
+          wpipe=1
+          if [[ ${s:i+1:1} == '|' ]]; then ((i++))
+          elif [[ -n $win ]]; then wfeed="$win"
+          elif ((${#wcmd[@]} == 0)) || [[ ${wcmd[0]} =~ $wclose_re ]]; then wfeed="$wlast"; fi
+        fi
+        [[ -n $win ]] && wlast="$win"
+        if [[ ${wcmd[0]:-} == case ]]; then wcase=1; elif [[ ${wcmd[0]:-} == esac ]]; then wcase=0; fi
+        win=""; wcmd=(); wsrc=(); ((i++))
+        if ((!wvps && !wcase)); then
+          if [[ $c == '(' ]]; then wdirs+=("$wdir")
+          elif [[ $c == ')' ]] && ((${#wdirs[@]})); then k=$((${#wdirs[@]} - 1)); wdir="${wdirs[k]}"; unset "wdirs[k]"; fi
+        fi ;;
       '#') k="${s:i}"; k="${k%%"$nl"*}"; ((i += ${#k})) ;;
-      *) i0=$i; wrap_word || return 1; wcmd+=("$wv"); wsrc+=("${s:i0:i-i0}") ;;   # wsrc: each word as written (B60)
+      "$x12")   # a heredoc's body: skipped, or read as commands when no heredoc was opened for it
+        k="${s:i+1}"; k="${k%%"$x13"*}"
+        if ((${hdu[k]:-0})); then ((i += ${#k} + 2))
+        else s="${hdb[k]}${hde[k]}$nl${s:i+2+${#k}}"; L=${#s}; i=0; fi ;;
+      "$x10" | '<' | '>')
+        if [[ $c != "$x10" && ${s:i+1:1} == '(' && $tool != PowerShell ]]; then
+          i0=$i; wrap_take || return 1; wcmd+=("$wv"); wsrc+=("${s:i0:i-i0}"); continue
+        fi
+        # A redirection, with the number glued before it, is no word of the command.
+        fd=""; n=${#wcmd[@]}
+        if ((n && i)) && [[ ${s:i-1:1} == [0-9] && ${wcmd[n-1]} =~ ^[0-9]+$ ]]; then fd="${wcmd[n-1]}"; unset "wcmd[n-1]" "wsrc[n-1]"; fi
+        k=""
+        if [[ $c == "$x10" ]]; then k="${s:i+1}"; k="${k%%"$x11"*}"; hdu[k]=1; ((i += ${#k} + 2)); k="b$k"; fi
+        [[ ${s:i:3} =~ ^(<<<|<<-|[<>]+[|\&]?) ]] && c="${BASH_REMATCH[0]}" && ((i += ${#c}))
+        while [[ ${s:i:1} == [[:blank:]] ]]; do ((i++)); done
+        wrap_take || return 1
+        case $c in
+          '<<<') k="s$wv" ;;
+          '<') [[ $wv =~ $wcat_re ]] && k="b${BASH_REMATCH[2]}" ;;   # bash < <(cat <<'E' ...)
+        esac
+        [[ -n $k && ( -z $fd || $fd == 0 ) ]] && win="$k" ;;
+      *) i0=$i; wrap_take || return 1; wcmd+=("$wv"); wsrc+=("${s:i0:i-i0}") ;;   # wsrc: each word as written (B60)
     esac
   done
-  wsep=""; wrap_cmd
+  wsep=""; [[ -n $win ]] || win="$wfeed"
+  wrap_cmd
 }
 
 # A comment starts at a # that begins a word: after a blank, a line start or a metacharacter, as Bash reads it. PowerShell's
@@ -1455,6 +1655,11 @@ ask_cd() { # ask_cd <folder> [from]: sets ask_to to the folder, or to nothing wh
   esac
   [[ -n $ask_to && -d $ask_to ]] || ask_to=""
 }
+cd_to() { # cd_to <folder> <words after cd>: sets ask_to to where that cd goes from the folder; its options (-P, --, -Path) come first
+  local from="$1"; shift
+  while [[ ${1:-} == -?* ]]; do shift; [[ $1 != -- ]] || { shift; break; }; done
+  ask_cd "${1:-}" "$from"
+}
 ask_main() { # ask_main <branch> <folder>: whether it is main, master, gh-pages (GitHub Pages publishes it) or the remote's default branch
   [[ $1 == main || $1 == master || $1 == gh-pages ]] && return 0
   local d; d="$(git -C "$2" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)"
@@ -1470,9 +1675,25 @@ ask_current() { # ask_current <folder>: asks when a push of the current branch g
   elif ask_main "$b" "${1:-.}"; then ask "push to $b"; fi
 }
 # pre_re: a word that can stand in front of the command a segment runs: NAME=value, a shell keyword, a wrapper, and the options
-# and numbers a wrapper takes. One list for every rule that looks for that command.
-pre_re='^([A-Za-z_][A-Za-z0-9_]*=.*|env|time|nohup|exec|command|sudo|timeout|xargs|nice|if|then|else|elif|do|while|until|!|-.*|[0-9]+(\.[0-9]+)?[smhd]?)$'
-# seg_words: v, the segment's words (w, n) without its redirections; m, how many; cw, the place of the command's name; outs, the
+# and numbers a wrapper takes, a signal's name (timeout -s KILL) and stdbuf's L among them. One list for every rule that looks for that command.
+pre_re='^([A-Za-z_][A-Za-z0-9_]*=.*|env|time|nohup|exec|command|builtin|sudo|doas|timeout|xargs|nice|ionice|setsid|stdbuf|if|then|else|elif|do|while|until|!|-.*|[0-9]+(\.[0-9]+)?[smhd]?|(SIG)?(HUP|INT|QUIT|KILL|TERM|USR[12])|L)$'
+# pre_end <words>: sets cw to the place of the command's name among the words, and edir to the folder env -C runs it in.
+pre_end() {
+  local isenv=0
+  cw=0; edir=""
+  while (($#)); do
+    if ((isenv)); then
+      case $1 in
+        -C|--chdir) edir="${2:-}"; cw=$((cw + 1)); shift; (($#)) || return 0 ;;
+        --chdir=*) edir="${1#*=}" ;;
+      esac
+    fi
+    [[ $1 == '{' || $1 =~ $pre_re || ( -n $edir && $1 == "$edir" ) ]] || return 0
+    [[ $1 == env ]] && isenv=1
+    cw=$((cw + 1)); shift
+  done
+}
+# seg_words: v, the segment's words (w, n) without its redirections; m, how many; cw and edir, as pre_end sets them; outs, the
 # files its redirections write.
 seg_words() {
   local j re='^([^<>]*[^<>0-9])?[0-9]*([<>]+)[|]?(.*)$'
@@ -1487,7 +1708,7 @@ seg_words() {
     v+=("${w[j]}")
   done
   m=${#v[@]}
-  while ((cw < m)) && [[ ${v[cw]} =~ $pre_re ]]; do ((cw++)); done
+  pre_end ${v[@]+"${v[@]}"}
 }
 # ask_deploy: release.md's deploys to production, vercel --prod and netlify deploy --prod, also run through npx and the like.
 # A push to gh-pages, its third way, is a push: see ask_main.
@@ -1527,7 +1748,7 @@ ask_segment() {
   local -a refs=()
   ((j < m)) || return 0
   case ${v[j]} in
-    cd|pushd|Set-Location|sl|chdir) ask_cd "${v[j+1]:-}" "$ask_dir"; ask_dir="$ask_to"; return 0 ;;
+    cd|pushd|Set-Location|sl|chdir) cd_to "$ask_dir" "${v[@]:j+1}"; ask_dir="$ask_to"; return 0 ;;
   esac
   ((isdep)) && ask_deploy
   if [[ ${v[j]} =~ ^(.*[/\\])?[Gg][Hh](\.[Ee][Xx][Ee])?$ ]]; then
@@ -1720,9 +1941,10 @@ git_hit() {
   return 1
 }
 # state_hit <path>: sets SH to 1 when the path is the approvals' state (.app-director/state/records) or in it, in any checkout, to 2 when
-# it is .app-director or .app-director/state itself, else to 0. A glob in a name counts as the name it matches.
+# it is .app-director or .app-director/state itself, else to 0. A glob in a name counts as the name it matches, but globs alone
+# (build/*/*/*) don't count: they need a letter, or the dot a glob needs before it matches .app-director.
 state_hit() {
-  local p="${1//\\//}" i k IFS=/
+  local p="${1//\\//}" i k lit IFS=/
   local -a s names=(.app-director state records)
   SH=0
   [[ -n $p && $p != -* ]] || return 0
@@ -1734,12 +1956,15 @@ state_hit() {
   [[ $LC == *app-di* || $LC == *[*?[]* ]] || return 0
   set -f; s=(${LC#/}); set +f
   for ((i = 0; i < ${#s[@]}; i++)); do
+    lit=""
     for ((k = 0; k < 3 && i + k < ${#s[@]}; k++)); do
       p="${s[i+k]}"
       while [[ $p == *[.\ ] ]]; do p="${p%?}"; done
       # shellcheck disable=SC2053
       [[ $p == "${names[k]}" || ( $p == *[*?[]* && ${names[k]} == $p ) || ( $k == 0 && $p == app-di~[0-9]* ) ]] || break
+      [[ $p == *[a-z]* || ( $k == 0 && $p == .* ) ]] && lit=1
     done
+    [[ -n $lit ]] || continue
     if ((k == 3)); then SH=1; return 0; fi
     ((k > 0 && i + k == ${#s[@]})) && SH=2
   done
@@ -2472,47 +2697,43 @@ shopt -u nocasematch
 
 # B34: the scripts that the shells and interpreters in this text run become views, each a level deeper than this one. The
 # text is read only when a shell's name shows in it with its quotes removed, so a command that names none goes no further.
-wscripts=(); wrapv=()
+wrapv=()
 shl="${raw//\\\\/$x1}"; shl="${shl//\\\"/\"}"; shl="${shl//\\n/$nl}"; shl="${shl//\\t/ }"; shl="${shl//\\r/}"; shl="${shl//$x1/$bs}"
 # A PowerShell here-string body nothing runs (above) is no script either, so a long file body that names eval or cmd is not read as one.
 if ((ps_hs_skip)); then ps_here_strip "$shl"; shl="$PH"; fi
 shopt -s nocasematch
-bare="${shl//[\"\'\\]/}"
-# T294: a backslash path reads as spaces too, so C:\Git\bin\bash.exe names bash (bare2 is read only when the text has a backslash)
-bare2=""; [[ $shl == *\\* ]] && { bare2="${shl//[\"\']/}"; bare2="${bare2//\\/ }"; }
-# B60: a PowerShell view that names iex or Invoke-Expression is read too (no Bash view does: iex isn't a Bash command). shl keeps
-# the backslash of a module-qualified name (Microsoft.PowerShell.Utility\Invoke-Expression), which bare drops.
-if [[ $bare =~ $wrap_gate || ( -n $bare2 && $bare2 =~ $wrap_gate ) ]] || { ((${vps[vi]:-0})) && { [[ $bare =~ $iex_gate ]] || [[ $shl =~ $iex_gate ]]; }; }; then
-  # The heredoc bodies gtext leaves out (below) are left out here too, so a message that names a shell isn't read as a script.
-  wtext=""; wdelim=""; wq=""; wbody=""
-  while IFS= read -r line || [ -n "$line" ]; do
-    if [ -n "$wdelim" ]; then
-      if [[ $line == *"$wdelim"* ]] && [ "${line#"${line%%[![:space:]]*}"}" = "$wdelim" ]; then
-        wdelim=""
-        [[ -n $wq || ( $wbody != *'$('* && $wbody != *'`'* ) ]] || wtext+="${wbody//[\'\"]/_}"
-        wbody=""
-      else wbody+="$line$nl"; fi
-      continue
+if wrap_named "$shl" "${vps[vi]:-0}"; then
+  # The command is read first, then each body a shell in it runs (B20). A heredoc's body is no part of the text it stands in
+  # (wrap_bodies), so a message that names a shell isn't read as a script.
+  hdb=(); hdq=(); hde=(); wscripts=(); wscov=(); wsposix=(); wsps=(); wsdir=()
+  wbq=("$shl"); wbq_dir=("${vdir[vi]-.}"); wbq_cov=(0); wbq_ps=("${vps[vi]:-0}")
+  for ((wb = 0; wb < ${#wbq[@]}; wb++)); do
+    if ((wb)); then
+      sdeep=1   # a substitution inside a body may hold another one, which is read in its own view
+      wrap_named "${wbq[wb]}" "${wbq_ps[wb]}" || { [[ ${wbq[wb]} == *['(`']* && ${wbq[wb]} =~ $wsub_re ]]; } || continue
     fi
-    wtext+="$line$nl"
-    [[ $line =~ $hre ]] && { wdelim="${BASH_REMATCH[3]}"; wq="${BASH_REMATCH[2]}"; }
-  done <<<"$shl"
-  wtext+="$wbody"
-  bare="${wtext//[\"\'\\]/}"
-  bare2=""; [[ $wtext == *\\* ]] && { bare2="${wtext//[\"\']/}"; bare2="${bare2//\\/ }"; }
-  if [[ $bare =~ $wrap_gate || ( -n $bare2 && $bare2 =~ $wrap_gate ) ]] || { ((${vps[vi]:-0})) && { [[ $bare =~ $iex_gate ]] || [[ $wtext =~ $iex_gate ]]; }; }; then
-    wrap_read "$wtext" || block "$MSG_WRAP"
-    for ((wk = 0; wk < ${#wscripts[@]}; wk++)); do
-      ((${vdep[vi]:-0} < WRAP_MAX)) || block "$MSG_DEEP"
-      ((${#views[@]} < 64)) || block "$MSG_VIEWS"
-      jesc "${wscripts[wk]//$x6/$dl}"; vdep[${#views[@]}]=$((${vdep[vi]:-0} + 1))   # x6 restores the script's own $ (B45)
-      vcov[${#views[@]}]=$((${vcov[vi]:-0} | ${wscov[wk]:-0}))   # bounded by a timeout above it, or by its own (B42)
-      vpx[${#views[@]}]=${wsposix[wk]:-0}; vhang[${#views[@]}]=${vhang[vi]:-0}   # a script a POSIX shell runs is Bash text (B44); B49: a script in a substitution's view is one too
-      vps[${#views[@]}]=${wsps[wk]:-0}   # a script PowerShell runs is PowerShell text (B55)
-      vdir[${#views[@]}]="${wsdir[wk]-.}"; wrapv+=("${#views[@]}")   # the folder it runs in (B19)
-      views+=("$je")
-    done
-  fi
+    wrap_bodies "${wbq[wb]}"
+    wrap_read "$wtext" "${wbq_dir[wb]}" "${wbq_ps[wb]}" || { ((!wb)) && ! wrap_named "$wtext" "${wbq_ps[wb]}"; } || block "$MSG_WRAP"
+    # The other rules read the bodies after the whole command, in the folder it ends in. One a shell runs in another folder, as in
+    # (cd director && bash <<'E' ...), is a view too, which is read in its own (B22).
+    if ((!wb)); then
+      for ((wk = 1; wk < ${#wbq[@]}; wk++)); do
+        [[ ${wbq_dir[wk]} == "$wdir" ]] && continue
+        wscripts+=("${wbq[wk]}"); wscov+=("${wbq_cov[wk]}"); wsposix+=(1); wsps+=("${wbq_ps[wk]}"); wsdir+=("${wbq_dir[wk]}")
+      done
+    fi
+  done
+  sdeep=0
+  for ((wk = 0; wk < ${#wscripts[@]}; wk++)); do
+    ((${vdep[vi]:-0} < WRAP_MAX)) || block "$MSG_DEEP"
+    ((${#views[@]} < 64)) || block "$MSG_VIEWS"
+    jesc "${wscripts[wk]//$x6/$dl}"; vdep[${#views[@]}]=$((${vdep[vi]:-0} + 1))   # x6 restores the script's own $ (B45)
+    vcov[${#views[@]}]=$((${vcov[vi]:-0} | ${wscov[wk]:-0}))   # bounded by a timeout above it, or by its own (B42)
+    vpx[${#views[@]}]=${wsposix[wk]:-0}; vhang[${#views[@]}]=${vhang[vi]:-0}   # a script a POSIX shell runs is Bash text (B44); B49: a script in a substitution's view is one too
+    vps[${#views[@]}]=${wsps[wk]:-0}   # a script PowerShell runs is PowerShell text (B55)
+    vdir[${#views[@]}]="${wsdir[wk]-.}"; wrapv+=("${#views[@]}")   # the folder it runs in (B19)
+    views+=("$je")
+  done
 fi
 shopt -u nocasematch
 
@@ -3037,7 +3258,7 @@ outre='^(/|~|[A-Za-z]:|\$[A-Za-z_{])|(^|/)\.\.(/|$)'
 dotsre='(^|/)\.\.(/|$)'
 IFS=';&|' read -r -d '' -a gsegs <<<"$fcode" || true
 ask_dir="${vdir[vi]-.}"; ask_branch=""   # each reading starts in the same folder, a substitution's in its command's (B15)
-sdir=()
+sdir=(); gdirs=(); gcase=0
 for gs in "${gsegs[@]}"; do
   # In a git command, an unquoted brace expansion ({a,b} or {a..b}) or $IFS spells a word the parsing
   # below never sees (--{force,}, -{D,}, x$IFS--force). git's own @{...} (HEAD@{1}, @{u}..HEAD) is no
@@ -3047,6 +3268,15 @@ for gs in "${gsegs[@]}"; do
     [[ $gb =~ \{[^{}[:space:]]*(,|\.\.)[^{}[:space:]]*\} ]] && block "a brace expansion in a git command can spell a flag past this check"
     [[ $gs =~ \$\{?IFS ]] && block "\$IFS in a git command can split a word into a flag past this check"
   fi
+  # B22: in Bash a cd between ( and ) ends with them, so gdirs keeps the folder each ( started in. A comment's brackets are
+  # text, and those of a case (a) cmd ;;) are its patterns'.
+  gopen=""; gclose=""
+  [[ $gs =~ ^[[:space:]]*esac([[:space:]\)]|$) ]] && gcase=0
+  if ((${vps[vi]:-0} == 0 && !gcase)) && ! [[ $gs =~ ^[[:space:]]*# ]]; then
+    if [[ $gs =~ ^([[:space:]\(]*)case[[:space:]] ]]; then gcase=1; gopen="${BASH_REMATCH[1]//[^(]/}"
+    else gopen="${gs//[^(]/}"; gclose="${gs//[^)]/}"; fi
+  fi
+  for ((k = 0; k < ${#gopen}; k++)); do gdirs+=("$ask_dir"); done
   gt="$gs"   # the folder each substitution in this segment runs in (B15)
   while [[ $gt == *$'\x1a'* ]]; do gt="${gt#*$'\x1a'}"; sdir[${gt%%$'\x1b'*}]="$ask_dir"; done
   gs_braced="$gs"   # tool_run reads the braces, which the next line blanks
@@ -3105,24 +3335,27 @@ for gs in "${gsegs[@]}"; do
     fi
   fi
   seg_words
+  sd="$ask_dir"
+  if [[ -n $edir ]]; then ask_cd "$edir" "$sd"; ask_dir="$ask_to"; fi   # env -C moves this command only
   ((isdir)) && dir_segment
   ask_segment
+  [[ -z $edir ]] || ask_dir="$sd"
+  for ((k = ${#gclose}; k > 0 && ${#gdirs[@]} > 0; k--)); do j=$((${#gdirs[@]} - 1)); ask_dir="${gdirs[j]}"; unset "gdirs[j]"; done
   # T334: git cherry-pick, revert, rebase and am make commits without the pre-commit hook, so the record gate never judges
   # them. They are blocked where git is the command the segment runs (after the words of pre_re, by its name in any case,
   # after a path and with .exe, past git's own options such as -C and -c), never where the words are another command's
   # arguments.
-  k=0
-  while ((k < n)) && [[ ${w[k]} =~ $pre_re ]]; do ((k++)); done
-  if ((k < n)) && [[ ${w[k]} =~ $gitw_re ]]; then
-    for ((k++; k < n; )); do
-      case ${w[k]} in
+  k=$cw
+  if ((k < m)) && [[ ${v[k]} =~ $gitw_re ]]; then
+    for ((k++; k < m; )); do
+      case ${v[k]} in
         -C|-c|--git-dir|--work-tree|--namespace|--config-env|--attr-source|--super-prefix) ((k += 2)) ;;
         -*) ((k++)) ;;
         *) break ;;
       esac
     done
-    case ${w[k]:-} in
-      cherry-pick|revert|rebase|am) block "git ${w[k]} makes commits that the record gate never sees (no pre-commit hook runs), so the human runs it" ;;
+    case ${v[k]:-} in
+      cherry-pick|revert|rebase|am) block "git ${v[k]} makes commits that the record gate never sees (no pre-commit hook runs), so the human runs it" ;;
     esac
   fi
   k=0

@@ -4,9 +4,27 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T68 · B20 · R1
+**Next IDs:** T68 · B23 · R1
 
 ## Queue
+
+### B22 · A cd inside parentheses moves the commands after them in the command guard · done · S · agent · med
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
+- Repro: give the command guard `(cd src && ls); rm director/notes.md` → expected: refused / actual: it passed; and `(cd director && ls); rm src/a` → expected: passes / actual: refused
+- Source: Director-Driven-Development B98
+- Brief: Scope › Planned framework changes
+
+### B21 · In OpenClaw, a path that ends in `</arg_value>>` passes the file guards · done · S · agent · high
+- Touches: framework/.openclaw/plugin/core.js, tests/openclaw-plugin.mjs, CHANGELOG.md
+- Repro: in OpenClaw, have a session write `product/brief.md</arg_value>>` or read `.env</arg_value>>` → expected: refused, as without the ending / actual: OpenClaw strips the ending after the plugin has judged the path, so the brief was changed and the credentials were shown (run in OpenClaw 2026.12.16)
+- Source: Director-Driven-Development B94
+- Brief: Scope › Planned framework changes
+
+### B20 · The command guard misses a wrapper inside a heredoc a shell runs · done · M · agent · high
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
+- Repro: give the command guard `bash <<'E'` with `bash -c 'git push --force'` as its body, `bash <<< 'git push --force'`, `(cd src && ls); bash -c 'rm director/notes.md'` or `cd -- director && rm notes.md` → expected: refused / actual: they passed; and `rm build/*/*/*` → expected: passes / actual: refused as the approvals' folder
+- Source: Director-Driven-Development B96
+- Brief: Scope › Planned framework changes
 
 ### B19 · The guard of director/ and .git misses a shell's heredoc, and a cd before bash -c · done · S · agent · low
 - Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
