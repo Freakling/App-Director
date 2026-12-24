@@ -4,9 +4,21 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T68 · B10 · R1
+**Next IDs:** T68 · B12 · R1
 
 ## Queue
+
+### B11 · A shell command can change director/ when the project is in Windows' temp folder · done · S · agent · low
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
+- Repro: in a project under Windows' temp folder, with CLAUDE_PROJECT_DIR set to its C:/ path, give the command guard `rm director/notes.md` → expected: refused / actual: it passed, since Git Bash calls that folder /tmp and the two paths didn't match
+- Source: Director-Driven-Development B82
+- Brief: -
+
+### B10 · Five ways past the approval gate for records, or a false block by it · done · M · agent · med
+- Touches: framework/tools/records.sh, framework/.claude/hooks/record-paths.sh, framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
+- Repro: delete `tools/check.cfg` in a commit and add it back with `bugs = all`; put a form feed before `[records]`; run `timeout 60 bash tools/rec*.sh approve S1`; set the brief's path to `product/./brief.md`; run `bash -n tools/*.sh` → expected: the first four refused or judged, the last passes / actual: the first four switched the gate off or forged an approval, and the last was blocked
+- Source: Director-Driven-Development B83
+- Brief: -
 
 ### T67 · The doctor names a context window too small to build in · done · S · agent
 - Depends on: T66

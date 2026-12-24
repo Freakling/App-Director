@@ -9,7 +9,8 @@
 #     before it; on Windows each segment loses its trailing dots and spaces, as Windows drops them.
 #   rp_cfg <file> <prefix>: the [records] paths in a tools/check.cfg text into <prefix>brief, <prefix>decisions,
 #     <prefix>stories and <prefix>tasks, with the defaults (product/brief.md, product/decisions.md,
-#     product/user-stories.md, TASKS.md) for those it doesn't set. A line is cut at its first ;, as records.sh reads it.
+#     product/user-stories.md, TASKS.md) for those it doesn't set. A line is cut at its first ; and stripped, and . and ..
+#     in a path resolved, as records.sh does; a path that leaves the project isn't taken.
 #   rp_nocase is 1 where the file system ignores case (Windows, macOS, and a Windows drive under WSL, /mnt/<letter>/): the
 #     callers then match with nocasematch.
 #   rp_plain: whether a Windows path is in its plain form (no stream, no 8.3 short name).
@@ -82,20 +83,36 @@ rp_plain() {
   return 0
 }
 
+rp_norm() { # rp_norm <value>: RP_OUT the path as git prints it; 1 when it leaves the project (records.sh: norm_path)
+  local v="$1" seg out=""
+  v="${v//\\//}"
+  case "$v" in /*|?:*) return 1 ;; esac
+  while [ -n "$v" ]; do
+    seg="${v%%/*}"
+    case "$v" in */*) v="${v#*/}" ;; *) v="" ;; esac
+    case "$seg" in
+      ""|.) ;;
+      ..) case "$out" in "") return 1 ;; */*) out="${out%/*}" ;; *) out="" ;; esac ;;
+      *) out="${out:+$out/}$seg" ;;
+    esac
+  done
+  [ -n "$out" ] || return 1
+  RP_OUT="$out"
+}
 rp_cfg() {
-  local line section="" k v cr=$'\r'
+  local line section="" k v ws=$' \t\r\f\v' RP_OUT
   printf -v "${2}brief" '%s' product/brief.md; printf -v "${2}decisions" '%s' product/decisions.md
   printf -v "${2}stories" '%s' product/user-stories.md; printf -v "${2}tasks" '%s' TASKS.md
   [ -f "$1" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
-    line="${line%"$cr"}"; line="${line%%;*}"
-    line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+    line="${line%%;*}"
+    line="${line#"${line%%[!$ws]*}"}"; line="${line%"${line##*[!$ws]}"}"
     case "$line" in "["*"]") section="$line"; continue ;; *=*) ;; *) continue ;; esac
     [ "$section" = "[records]" ] || continue
     k="${line%%=*}"; v="${line#*=}"
-    k="${k%"${k##*[![:space:]]}"}"; v="${v#"${v%%[![:space:]]*}"}"; v="${v//\\//}"
-    while :; do case "$v" in ./*) v="${v#./}" ;; */) v="${v%/}" ;; *) break ;; esac; done
-    [ -n "$v" ] || continue
+    k="${k%"${k##*[!$ws]}"}"; v="${v#"${v%%[!$ws]*}"}"
+    [ -n "$v" ] && rp_norm "$v" || continue
+    v="$RP_OUT"
     case "$k" in brief|decisions|stories|tasks) printf -v "$2$k" '%s' "$v" ;; esac
   done < "$1"
 }

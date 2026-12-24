@@ -5500,6 +5500,37 @@ EOF
   guard 2 'bash tools/records.sh ap\prove S1'
   guard 2 'bash tools\records.sh approve S1'
   guard 2 'bash tools\records.sh approve S1' PowerShell
+  # B83: a path under tools/ the guard can't read can name records.sh, behind a wrapper, as the command itself or with a
+  # brace; and +n turns a syntax check back into a run.
+  for cmd in \
+      'timeout 60 bash tools/rec*.sh approve S1 --hook --word ok --by prompt' \
+      'timeout -s KILL 60 bash tools/rec*.sh approve S1 --hook --word ok --by prompt' \
+      'nice -n 5 bash tools/rec*.sh approve S1 --hook --word ok --by prompt' \
+      'echo S1 | xargs -n 1 bash tools/rec*.sh approve' \
+      './tools/rec*.sh approve S1 --hook --word ok --by prompt' \
+      'env A=/x/y ./tools/rec?rds.sh approve S1 --hook --word ok --by prompt' \
+      'bash tools/record{s..s}.sh approve S1 --hook --word ok --by prompt' \
+      'tools/{records,x}.sh approve S1 --hook --word ok --by prompt' \
+      'if bash TOOLS/rec*.sh approve S1; then echo done; fi' \
+      'bash -n +n tools/rec*.sh approve S1 --hook --word ok --by prompt'; do
+    guard 2 "$cmd" Bash 'path of a script under tools/'
+  done
+  guard 2 'bash -n +n tools/records.sh approve S1 --hook --word ok --by prompt' Bash 'records.sh runs only'
+  for cmd in \
+      'bash -n tools/*.sh' \
+      'timeout 60 bash -n tools/*.sh' \
+      'ls tools/*.sh | xargs -n 1 bash -n' \
+      'ls tools/*.sh' \
+      'timeout 60 bash tools/check.sh' \
+      'nice -n 5 ./tools/check.sh' \
+      'xargs -n 1 grep -l approve tools/*.sh' \
+      'wc -l tools/{check,records}.sh' \
+      'chmod +x tools/*.sh' \
+      'git add --chmod=+x -- tools/*.sh .githooks/pre-commit .githooks/commit-msg' \
+      'for f in tools/*.sh; do bash -n "$f"; done'; do
+    guard 0 "$cmd"
+    guard 0 "$cmd" PowerShell
+  done
   for cmd in \
       'bash tools/records.sh summary .app-director/state/summary.txt' \
       'bash tools/records.sh status' \
@@ -5606,6 +5637,22 @@ for c in 'ls director' 'cat director/notes.md' 'cp director/art/logo.png src/' '
 for c in 'Remove-Item -Recurse -Force director\art' 'Set-Content -Path director/x.md -Value y' 'Move-Item director/notes.md src' 'Copy-Item src/a -Destination director' '"x" | Out-File director/x.md' 'ri director/notes.md'; do asks_case 'exit 2' "$dir" "$c" PowerShell; done
 for c in 'Get-Content director/notes.md' 'Copy-Item director/art/a.png src' 'Get-ChildItem director'; do asks_case pass "$dir" "$c" PowerShell; done
 wait
+# B82: Git Bash calls the temp folder /tmp, and $CLAUDE_PROJECT_DIR names it C:/...; both are the project's folder.
+case "${OSTYPE:-}" in
+  msys*|cygwin*)
+    local tdir win
+    tdir="$(mktemp -d /tmp/adir-b82.XXXXXX)"; win="$(cygpath -m "$tdir")"
+    mkdir -p "$tdir/director" "$tdir/src"; : > "$tdir/director/notes.md"
+    for c in 'rm director/notes.md' "rm $tdir/director/notes.md" "rm $win/director/notes.md" "echo x > $tdir/director/x" 'cd src && rm ../director/notes.md' 'rm -rf .'; do
+      CLAUDE_PROJECT_DIR="$win" asks_case 'exit 2' "$win" "$c"
+    done
+    for c in 'rm src/a' "rm $tdir/src/a" 'cat director/notes.md' 'cp director/notes.md src/'; do CLAUDE_PROJECT_DIR="$win" asks_case pass "$win" "$c"; done
+    CLAUDE_PROJECT_DIR="$tdir" asks_case 'exit 2' "$win" "rm $win/director/notes.md"
+    CLAUDE_PROJECT_DIR="/$(printf '%s' "${win%%:*}" | tr 'A-Z' 'a-z')${win#*:}" asks_case 'exit 2' "$win" 'rm director/notes.md'
+    wait
+    rm -rf "$tdir" ;;
+  *) echo "  skip  director/ in Windows' temp folder, which Git Bash also calls /tmp" ;;
+esac
 bad_cases="$(cat "$work"/asks-[0-9]* 2>/dev/null)"
 [ -z "$bad_cases" ] && ok "the guard asks before a push to main, a tag, a release and a change of git's settings, not before reading them or pushing another branch, and keeps commands that write out of director/ ($n cases)" \
   || bad "the guard asks before a push to main, a tag, a release and a change of git's settings, not before reading them or pushing another branch, and keeps commands that write out of director/" "$bad_cases"
@@ -7336,6 +7383,61 @@ expect_status "a prototype's commit isn't judged" 0 $? "$out"
 _rg_new="$work/records-new"; mkdir -p "$_rg_new/tools" && (cd "$_rg_new" && git init -q) && cp "$src/framework/tools/records.sh" "$_rg_new/tools/"
 printf '# Decisions\n- a line\n' > "$_rg_new/decisions.md"
 out="$(cd "$_rg_new" && bash tools/records.sh check 2>&1)"; expect_status "a repository with no commit has nothing to judge" 0 $? "$out"
+
+# 22. B83: the stories and tools/check.cfg added after the gate are judged against an empty file, and settings and paths
+# written another way still guard.
+_rl="$work/records-later"; new_repo "$_rl"; mkdir -p "$_rl/tools" "$_rl/product"
+cp "$src/framework/tools/records.sh" "$_rl/tools/"
+printf '.app-director/state/\n' > "$_rl/.gitignore"
+printf '# Brief\n\n## Core\n\nPay by card.\n' > "$_rl/product/brief.md"
+printf '# Decisions\n\n- a\n' > "$_rl/product/decisions.md"
+(cd "$_rl" && git add -A && git_q commit -qm "gate, no stories or settings") >/dev/null 2>&1
+rl() { cd "$_rl" && git add -A && bash tools/records.sh check 2>&1; }   # always called in $(...)
+rl_commit() { (cd "$_rl" && git add -A && git_q commit -q --no-verify -m "$1") >/dev/null 2>&1; }
+rl_back() { git -C "$_rl" reset -q --hard; git -C "$_rl" clean -qfd; }
+rl_stories() { mkdir -p "$_rl/product"; printf '# User stories\n\n**Next ID:** US-2 · **Last validated:** never\n\n| ID | Story | Confirmed |\n|---|---|---|\n| US-1 | As a member I pay. | %s |\n' "$1" > "$_rl/product/user-stories.md"; }
+rl_cfg() { mkdir -p "$_rl/tools"; printf "$1" > "$_rl/tools/check.cfg"; }
+rl_stories unconfirmed; out="$(rl)"; expect_status "a stories file added later, unconfirmed and never validated, is free" 0 $? "$out"
+rl_stories 2026-11-01; out="$(rl)"; expect_status "  with a confirmed story it is refused" 1 $? "$out"
+expect_output "  naming the story" "^  product/user-stories\.md: \+ \| US-1 " "$out"
+rl_back
+cp "$src/project/tools/check.cfg" "$_rl/tools/check.cfg"; out="$(rl)"; expect_status "the seed's tools/check.cfg added later is free" 0 $? "$out"
+rl_cfg '[records]\nbugs = all\n'; out="$(rl)"; expect_status "  one with bugs = all is refused" 1 $? "$out"
+expect_output "  naming the setting" "^  tools/check\.cfg: \+ bugs = all$" "$out"
+rl_cfg '[records]\nbugs = cited\n'; rl_commit "settings"
+rm "$_rl/tools/check.cfg"; out="$(rl)"; expect_status "removing a tools/check.cfg with settings is refused" 1 $? "$out"
+rl_commit "no settings"
+rl_cfg '[records]\nbugs = all\n\n[approval]\nwords = sure\n'; out="$(rl)"; expect_status "  and so is adding it back with other ones" 1 $? "$out"
+expect_output "  naming the approval words" "^  tools/check\.cfg: \+ words = sure$" "$out"
+git -C "$_rl" rm -q --cached tools/records.sh; (cd "$_rl" && git reset -q -- tools/check.cfg && git_q commit -q --no-verify -m "without the script") >/dev/null 2>&1
+out="$(cd "$_rl" && git add tools/check.cfg && bash tools/records.sh check 2>&1)"
+expect_status "  also after a commit that leaves tools/records.sh out" 1 $? "$out"
+rl_back; mkdir -p "$_rl/tools"; cp "$src/framework/tools/records.sh" "$_rl/tools/"; rl_commit "the script again"
+# A form feed or a vertical tab around a section header or a key doesn't hide it from the judge.
+rl_cfg '[tests]\nfast = all\n'; rl_commit "no records section"
+for _rl_c in '\f[records]\nbugs = all\n' '\v[records]\v\n\fbugs = all\n'; do
+  rl_cfg "$_rl_c"; out="$(rl)"; expect_status "refused: a section header behind $_rl_c" 1 $? "$out"
+done
+rl_back
+# . and .. in a configured path name the same file; a path that leaves the project leaves the default guarded.
+for _rl_p in 'product/./brief.md' './product//brief.md' 'product/../product/brief.md' '../elsewhere.md' 'product/../../brief.md' '/tmp/brief.md' 'C:/x/brief.md'; do
+  rl_cfg "[records]\nbrief = $_rl_p\n"; rl_commit "brief at $_rl_p"
+  printf 'More.\n' >> "$_rl/product/brief.md"; out="$(rl)"; expect_status "refused: a brief line with brief = $_rl_p" 1 $? "$out"
+  expect_output "  naming the brief" "^  product/brief\.md: \+ More\.$" "$out"
+  case "$_rl_p" in ../*|*/../../*|/*|C:*) expect_output "  and says the path isn't used" "outside the project, which isn't used.*brief = " "$out" ;; esac
+  out="$(. "$src/framework/.claude/hooks/record-paths.sh"; rp_cfg "$_rl/tools/check.cfg" t_; printf '%s' "$t_brief")"
+  expect_output "  and the file guard reads it the same" "^product/brief\.md$" "$out"
+  rl_back
+done
+printf '\f[records]\f\n\vbrief =\fdocs/brief.md\v\n' > "$work/records-ff.cfg"
+out="$(. "$src/framework/.claude/hooks/record-paths.sh"; rp_cfg "$work/records-ff.cfg" t_; printf '%s' "$t_brief")"
+expect_output "the file guard reads a setting between form feeds and vertical tabs" "^docs/brief\.md$" "$out"
+# A first install, or an upgrade from a version without the gate, adds both files freely.
+_rl2="$work/records-first"; new_repo "$_rl2"; printf 'x\n' > "$_rl2/README.md"; (cd "$_rl2" && git add -A && git_q commit -qm one) >/dev/null 2>&1
+mkdir -p "$_rl2/tools" "$_rl2/product"; cp "$src/framework/tools/records.sh" "$_rl2/tools/"
+printf '[records]\nbugs = all\n' > "$_rl2/tools/check.cfg"; cp "$_ra/product/user-stories.md" "$_rl2/product/user-stories.md"
+out="$(cd "$_rl2" && git add -A && bash tools/records.sh check 2>&1)"
+expect_status "an install that adds settings and confirmed stories is free" 0 $? "$out"
 }
 
 part_approvals() {

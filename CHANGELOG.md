@@ -2,6 +2,13 @@
 
 Each entry lists what changed. **Upgrade steps** at the end of an entry cover both framework fixes and app-owned file updates (AGENTS.md, TASKS.md, product/brief.md), so every project reaches the same capability level after upgrading. Onboarding carries them out; the fast upgrade mode runs only these steps, and the full mode also re-checks everything as if newly installed.
 
+## Unreleased
+
+- **Five ways past the approval gate for records, or a false block by it, are closed.** A user stories file or a `tools/check.cfg` added after the gate is judged against an empty one (`Last validated: never`, comments and default settings are free), so deleting the settings and adding them back no longer switches anything off. A form feed or vertical tab before a section header no longer hides it from the judge. `.` and `..` in a configured record path are resolved, and a path that leaves the project isn't used: the default stays guarded, and `records.sh check` says so. The command guard now blocks a script path under `tools/` with a glob, `$`, backtick or brace also behind `timeout`, `nice`, `xargs` and similar, and as the command itself, and `bash -n +n`. The syntax check `bash -n tools/*.sh` passes.
+  - **Upgrade steps:** none.
+- **Shell commands no longer change files in `director/` in a project under Windows' temp folder.** Git Bash also calls that folder `/tmp`, and the command guard now knows both names.
+  - **Upgrade steps:** none.
+
 ## 1.17.0 (2026-12-24)
 
 - **You choose which assistants App Director installs for.** `install.sh --tools` takes `claude` (the default), `openclaw`, both with a comma between them, or `none` for the tool-neutral core only. For OpenClaw it copies the skills to `.agents/skills`, where OpenClaw finds them in the agent's working folder; they are the Claude Code skills, copied at each install, so there is one source to keep. The manifest records the choice, and an upgrade keeps it. Running the installer with another choice removes the adapter you no longer use, except files you changed.

@@ -33,7 +33,7 @@
 # it (the line must be in the file at HEAD); blank lines are ignored. The record files are [records] brief, decisions,
 # stories and tasks in tools/check.cfg (product/brief.md, product/decisions.md, product/user-stories.md and TASKS.md by
 # default), and tools/check.cfg itself. The settings are read from HEAD's tools/check.cfg, so an uncommitted edit of them
-# changes nothing.
+# changes nothing. A record path's . and .. are resolved; one that leaves the project isn't used, and check says so.
 #
 # Protected, each line needing an approval with that line and sign: every added or removed line of the brief and the
 # decisions; a story row whose Confirmed cell isn't unconfirmed, and a changed Last validated value; in the tasks file,
@@ -52,6 +52,10 @@
 # brought it: the same change (file, sign and text; a removed item by its ID) is in that parent against each of its
 # merge bases with HEAD. With no common ancestor, or when the other commit is an ancestor of HEAD, nothing is free.
 # An approval binds a line's file and text, not its place in the file.
+#
+# A record file HEAD doesn't have isn't judged, so onboarding's first commit passes. Two files are, against an empty one,
+# once a commit up to HEAD had this script, since they can be added or added back later: the stories (Last validated:
+# never is free) and tools/check.cfg (comments and default values are free).
 #
 # An approval covers a commit while its summary's stored text still has the approved hash (of the text, the id and the
 # registration time), the approval is no older than the summary, it isn't withdrawn, and it isn't used: no commit
@@ -120,20 +124,37 @@ one_form() { # one_form <absolute path>: REPLY with / separators and a drive C:/
   REPLY="$p"
 }
 
-norm_path() { # a record path as git prints it: no leading ./, forward slashes, no trailing slash
-  local v="$1"
+norm_path() { # norm_path <value>: REPLY a record path as git prints it: forward slashes, . and .. resolved.
+  # Returns 1 for a path that leaves the project (or an absolute one).
+  local v="$1" seg out=""
   v="${v//\\//}"
-  while :; do case "$v" in ./*) v="${v#./}" ;; *) break ;; esac; done
-  while :; do case "$v" in */) v="${v%/}" ;; *) break ;; esac; done
-  printf '%s' "$v"
+  case "$v" in /*|?:*) return 1 ;; esac
+  while [ -n "$v" ]; do
+    seg="${v%%/*}"
+    case "$v" in */*) v="${v#*/}" ;; *) v="" ;; esac
+    case "$seg" in
+      ""|.) ;;
+      ..) case "$out" in "") return 1 ;; */*) out="${out%/*}" ;; *) out="" ;; esac ;;
+      *) out="${out:+$out/}$seg" ;;
+    esac
+  done
+  [ -n "$out" ] || return 1
+  REPLY="$out"
 }
 
 # The settings, with their defaults: [records] in HEAD's tools/check.cfg (the working copy's while there is no commit).
-# Read like tools/check.sh reads it: comments and carriage returns cut in bash, no process per line. The awk judge reads
-# the sections by the same rule (cfgsec): a line is cut at its first ;, then trimmed.
+# Read like tools/check.sh reads it: comments cut in bash, no process per line. The awk judge finds the sections by the
+# same rule (cfgsec, strip): a line is cut at its first ;, and spaces, tabs, CR, form feeds and vertical tabs go from both
+# its ends; no other character does, so the two never disagree on where a section starts. A path that leaves the project
+# isn't taken: the path before it stays (the default), and check says so.
+ws=$' \t\r\f\v'
+cfg_path() { # cfg_path <variable> <key> <value>
+  if norm_path "$3"; then printf -v "$1" '%s' "$REPLY"
+  else cfg_bad="$cfg_bad$2 = $3; "; fi
+}
 read_settings() {
   bugs=cited; p_brief=product/brief.md; p_decisions=product/decisions.md; p_stories=product/user-stories.md; p_tasks=TASKS.md
-  words="godkänt, godkänd, approve, approved, ok, ja, yes, kör"
+  words="godkänt, godkänd, approve, approved, ok, ja, yes, kör"; cfg_bad=""
   local text="" line section="" k v
   if [ "$has_head" -eq 1 ]; then
     text="$(git show HEAD:tools/check.cfg 2>/dev/null)"
@@ -142,9 +163,8 @@ read_settings() {
   fi
   [ -n "$text" ] || return 0
   while IFS= read -r line; do
-    line="${line%"$cr"}"
     line="${line%%;*}"
-    line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+    line="${line#"${line%%[!$ws]*}"}"; line="${line%"${line##*[!$ws]}"}"
     case "$line" in
       "") continue ;;
       "["*"]") section="${line#[}"; section="${section%]}"; continue ;;
@@ -152,14 +172,14 @@ read_settings() {
     case "$section" in records|approval) ;; *) continue ;; esac
     case "$line" in *=*) ;; *) continue ;; esac
     k="${line%%=*}"; v="${line#*=}"
-    k="${k%"${k##*[![:space:]]}"}"; v="${v#"${v%%[![:space:]]*}"}"
+    k="${k%"${k##*[!$ws]}"}"; v="${v#"${v%%[!$ws]*}"}"
     [ -n "$v" ] || continue
     case "$section.$k" in
       records.bugs) bugs="$v" ;;
-      records.brief) p_brief="$(norm_path "$v")" ;;
-      records.decisions) p_decisions="$(norm_path "$v")" ;;
-      records.stories) p_stories="$(norm_path "$v")" ;;
-      records.tasks) p_tasks="$(norm_path "$v")" ;;
+      records.brief) cfg_path p_brief "$k" "$v" ;;
+      records.decisions) cfg_path p_decisions "$k" "$v" ;;
+      records.stories) cfg_path p_stories "$k" "$v" ;;
+      records.tasks) cfg_path p_tasks "$k" "$v" ;;
       approval.words) words="$v" ;;
     esac
   done <<< "$text"
@@ -444,19 +464,30 @@ function stories(p,   i, ol, nw) {
   for (i = 1; i <= na; i++) if (lastcell(textof(ADD[i])) != "unconfirmed") pc(p, "+", textof(ADD[i]), ctxof(ADD[i]), "a confirmed story")
   for (i = 1; i <= nr; i++) if (lastcell(textof(REM[i])) != "unconfirmed") pc(p, "-", textof(REM[i]), ctxof(REM[i]), "a confirmed story")
   ol = lv(OA, on); nw = lv(NA, nn)
+  if (NEWF && lvval(nw) == "never") return
   if (nw != "" && (ol == "" || lvval(ol) != lvval(nw))) pc(p, "+", nw, "", "the Last validated line")
   if (ol != "" && (nw == "" || lvval(ol) != lvval(nw))) pc(p, "-", ol, "", "the Last validated line")
 }
-# cfgsec: the lines of [records] and [approval], keyed by their section. A line is cut at its first ; and trimmed to
-# find a section header, as read_settings does.
+# cfgsec: the lines of [records] and [approval], keyed by their section. A line is cut at its first ; and stripped to
+# find a section header, as read_settings does (strip: space, tab, CR, form feed, vertical tab). In a tools/check.cfg
+# HEAD does not have (NEWF), a comment and a setting written with its default value change nothing, so they are left out.
+function strip(s) { sub(/^[ \t\r\f\v]+/, "", s); sub(/[ \t\r\f\v]+$/, "", s); return s }
 function cfgsec(A, n, B,   i, t, sec, m) {
   sec = ""; m = 0
   for (i = 1; i <= n; i++) {
-    t = A[i]; sub(/;.*$/, "", t); t = trim(t)
+    t = A[i]; sub(/;.*$/, "", t); t = strip(t)
     if (t ~ /^\[.*\]$/) { sec = substr(t, 2, length(t) - 2); continue }
-    if ((sec == "records" || sec == "approval") && trim(A[i]) != "") B[++m] = "[" sec "]\034" rs(A[i])
+    if (sec != "records" && sec != "approval" || strip(A[i]) == "") continue
+    if (NEWF && (t == "" || cfgdef(sec, t))) continue
+    B[++m] = "[" sec "]\034" rs(A[i])
   }
   return m
+}
+function cfgdef(sec, t) {
+  sub(/[ \t\f\v]*=[ \t\f\v]*/, "=", t); gsub(/[ \t]*,[ \t]*/, ", ", t)
+  if (sec == "approval") return (t == "words=" || t == "words=godkänt, godkänd, approve, approved, ok, ja, yes, kör")
+  if (t ~ /^(bugs|brief|decisions|stories|tasks)=$/) return 1
+  return (t == "bugs=cited" || t == "brief=product/brief.md" || t == "decisions=product/decisions.md" || t == "stories=product/user-stories.md" || t == "tasks=TASKS.md")
 }
 function cfg(p,   RO, RN, ro, rn, i) {
   split("", RO); split("", RN)
@@ -631,7 +662,7 @@ BEGIN {
     for (R = 1; R <= np; R++) {
       if (R == 1) { if (CS[c] == "D" && scope == "staged") { split("", NA); nn = 0 } else nn = copy(newk(p), NA) }
       else nn = copy(RNEW[R] p, NA)
-      on = copy(ROLD[R] p, OA)
+      on = copy(ROLD[R] p, OA); NEWF = !((ROLD[R] p) in HAS)
       if (R == 1) rawc(p, (p == p_brief || p == p_stories))
       if (p == p_tasks) items(p)
       else if (p == p_stories) stories(p)
@@ -770,6 +801,13 @@ approvals_data() {
     -v reqf="$areq" -v blobf="$ablobs" "$awk_lib$appr_prog" > "$tmp.appr"
 }
 
+# gate_known: whether a commit up to HEAD had this script. The first install, and an upgrade from a version without it, add
+# their record files freely; taking the script out of a commit doesn't bring that back.
+gate_known() {
+  [ -n "${gate_seen:-}" ] || gate_seen="$(git log -1 --full-history --format=%h HEAD -- tools/records.sh 2>/dev/null)" && gate_seen="${gate_seen:-none}"
+  [ "$gate_seen" != none ]   # git failing leaves it empty: judged, the safe side
+}
+
 # analyse <mode> <scope>: judges the record files changed against HEAD; during a merge, also each MERGE_HEAD commit
 # against each of its merge bases with HEAD (git merge-base --all; none when there is no base or the commit is an
 # ancestor of HEAD), for the changes that parent brought. Prints for the mode, returns 1 when refused.
@@ -790,7 +828,11 @@ analyse() {
     while IFS= read -r b; do [ -n "$b" ] && pairs="$pairs$m$tab$b$tab$g$nl"; done <<< "$bases"
   done
   while IFS="$tab" read -r st p; do
-    case "$st" in A|"") continue ;; esac   # a record file HEAD doesn't have isn't judged
+    case "$st" in
+      "") continue ;;
+      A) # a record file HEAD doesn't have isn't judged, but for the two that can be added later, once the gate is in its history
+        case "$p" in "$p_stories"|tools/check.cfg) gate_known || continue ;; *) continue ;; esac ;;
+    esac
     changes="$changes$st$tab$p$nl"
     req="${req}HEAD:$p$nl"
     [ "$scope" = staged ] && [ "$st" != D ] && req="$req:$p$nl"
@@ -1039,6 +1081,7 @@ cmd_check() {
   [ "$has_head" -eq 1 ] || exit 0
   if in_prototype; then say "this checkout is a prototype, so its record lines aren't judged"; exit 0; fi
   read_settings
+  [ -z "$cfg_bad" ] || say "[records] in tools/check.cfg names a path outside the project, which isn't used, so the default stays guarded: $cfg_bad"
   analyse check "$scope"
   exit $?
 }
