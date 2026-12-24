@@ -24,10 +24,12 @@
 # (... | xargs git rebase) or after timeout with an option that takes a value (timeout -s KILL 60 git rebase). See
 # "Records: the approvals' state" and the rules after the bash script path.
 #
-# Asks the human, instead of blocking, before a push to main, a tag, a GitHub release and a change of git's settings: see
+# Asks the human, instead of blocking, before a push to main or gh-pages, a tag, a GitHub release, a change of git's settings
+# and a deploy to production with release.md's commands (vercel --prod, netlify deploy --prod): see
 # "what the human is asked first".
 #
-# Also blocks commands and redirections that write, move or delete files in director/, the human's folder: see the section on it.
+# Also blocks commands and redirections that write, move or delete files in director/, the human's folder, or in .git, where
+# the commit hooks and git's settings are (git's own commands and tools/setup-clone.sh write there): see the section on them.
 #
 # Also blocks shell commands, Bash or PowerShell, that read credential files directly (.env and .env.<suffix>,
 # *.pem, *.key, ~/.ssh, git's credentials files, the gh CLI's hosts.yml) and the commands that print a stored
@@ -1372,9 +1374,9 @@ if [[ $tool == PowerShell || $pl == *"$x4"* ]]; then
   done
 fi
 
-# A Windows path with backslashes that names director/ is read with / too, since the words below lose a lone backslash.
+# A Windows path with backslashes that names director/ or .git is read with / too, since the words below lose a lone backslash.
 lower "$raw"
-if [[ $LC == *'director\\'* || $LC == *'\\director'* ]]; then vps[${#views[@]}]=${vps[0]:-0}; views+=("${raw//\\\\//}"); fi
+if [[ $LC == *'director\\'* || $LC == *'\\director'* || $LC == *'.git\\'* || $LC == *'\\.git'* ]]; then vps[${#views[@]}]=${vps[0]:-0}; views+=("${raw//\\\\//}"); fi
 
 # asks is set once, before the readings: a reason one reading adds stays when a later reading (a bash -c script, a
 # substitution) asks nothing, and a reason two readings name is printed once (ask() checks for it).
@@ -1412,7 +1414,7 @@ block() {
 }
 
 # --- what the human is asked first ------------------------------------------------------------------
-# A push to main, a tag, a GitHub release and a change of git's settings are the human's to allow, each time. The guard doesn't
+# A push to main or gh-pages, a tag, a GitHub release, a deploy to production and a change of git's settings are the human's to allow, each time. The guard doesn't
 # block them: it answers "ask" (the JSON at the end of this script), which Claude Code shows as its permission prompt, over any allow
 # rule, and the OpenClaw plugin as an approval request. Only the segment's own command is read, never another command's arguments.
 # What the guard can't tell (a variable for a branch, a folder that isn't there) asks too.
@@ -1428,8 +1430,8 @@ ask_cd() { # ask_cd <folder> [from]: sets ask_to to the folder, or to nothing wh
   esac
   [[ -n $ask_to && -d $ask_to ]] || ask_to=""
 }
-ask_main() { # ask_main <branch> <folder>: whether it is main, master or the remote's default branch
-  [[ $1 == main || $1 == master ]] && return 0
+ask_main() { # ask_main <branch> <folder>: whether it is main, master, gh-pages (GitHub Pages publishes it) or the remote's default branch
+  [[ $1 == main || $1 == master || $1 == gh-pages ]] && return 0
   local d; d="$(git -C "$2" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)"
   [[ -n $d && $1 == "${d#*/}" ]]
 }
@@ -1459,6 +1461,39 @@ seg_words() {
   m=${#v[@]}
   while ((cw < m)) && [[ ${v[cw]} =~ ^([A-Za-z_][A-Za-z0-9_]*=.*|env|time|nohup|exec|command|sudo|timeout|xargs|nice|if|then|else|elif|do|while|until|!|-.*|[0-9]+(\.[0-9]+)?[smhd]?)$ ]]; do ((cw++)); done
 }
+# ask_deploy: release.md's deploys to production, vercel --prod and netlify deploy --prod, also run through npx and the like.
+# A push to gh-pages, its third way, is a push: see ask_main.
+ask_deploy() {
+  local j=$cw c a prod=0 deploy=0
+  lower "${v[j]}"; c="${LC##*[/\\]}"; c="${c%.exe}"; c="${c%.cmd}"
+  case $c in
+    npx|bunx|pnpm|yarn|npm|bun)
+      for ((j++; j < m; j++)); do
+        case ${v[j]} in -p|--package) ((j++)) ;; -*|dlx|exec|x) ;; *) break ;; esac
+      done
+      ((j < m)) || return 0
+      lower "${v[j]}"; c="${LC##*[/\\]}"; c="${c%.exe}"; c="${c%.cmd}"; c="${c%@*}" ;;
+  esac
+  case $c in
+    vercel|vc)
+      for ((j++; j < m; j++)); do
+        case ${v[j]} in
+          --prod|--target=production) prod=1 ;;
+          --target) [[ ${v[j+1]:-} == production ]] && prod=1 ;;
+        esac
+      done ;;
+    netlify|netlify-cli|ntl)
+      for ((j++; j < m; j++)); do
+        case ${v[j]} in
+          deploy) deploy=1 ;;
+          --prod|-p|--prod-if-unlocked|--prodIfUnlocked) prod=1 ;;
+        esac
+      done
+      ((deploy)) || prod=0 ;;
+  esac
+  ((prod)) && ask "deploy to production"
+  return 0
+}
 ask_segment() {
   local j=$cw a dir name remote="" sub first="" pos=0 write=0 list=0 make=0 r
   local -a refs=()
@@ -1466,6 +1501,7 @@ ask_segment() {
   case ${v[j]} in
     cd|pushd|Set-Location|sl|chdir) ask_cd "${v[j+1]:-}" "$ask_dir"; ask_dir="$ask_to"; return 0 ;;
   esac
+  ((isdep)) && ask_deploy
   if [[ ${v[j]} =~ ^(.*[/\\])?[Gg][Hh](\.[Ee][Xx][Ee])?$ ]]; then
     ((j++))
     while ((j < m)) && [[ ${v[j]} == -* ]]; do case ${v[j]} in -R|--repo) ((j += 2)) ;; *) ((j++)) ;; esac; done
@@ -1539,6 +1575,11 @@ ask_segment() {
         elif [[ $r != refs/heads/* && $r != *:* ]] && git -C "${dir:-.}" show-ref -q --verify "refs/tags/$r" 2>/dev/null; then ask "push the tag $r"
         fi
       done ;;
+    subtree)
+      if [[ ${v[j]:-} == push ]]; then
+        name="${v[m-1]##*:}"; name="${name#refs/heads/}"
+        ask_main "$name" "${dir:-.}" && ask "push to $name"
+      fi ;;
     tag)
       for ((; j < m; j++)); do
         a="${v[j]}"
@@ -1574,10 +1615,10 @@ ask_segment() {
   return 0
 }
 
-# --- director/, the human's folder -----------------------------------------------------------------
-# guard-protected.sh keeps the file tools out of director/; these rules do the same for the commands that write, move or delete the
-# files they name, and for redirections. Reading there passes. Not read: a path in a variable, and what a script or an interpreter
-# does by itself.
+# --- director/, the human's folder, and .git --------------------------------------------------------
+# guard-protected.sh keeps the file tools out of director/ and .git; these rules do the same for the commands that write, move or
+# delete the files they name, and for redirections. Reading there passes, and so do git's own commands. Not read: a path in a
+# variable, and what a script or an interpreter does by itself.
 dir_root=""; dir_alt=""
 dir_abs() { # dir_abs <path>: DA, the path from the root, in the Git Bash form, with . and .. applied (lower case where case is ignored)
   local p="${1//\\//}" seg out="" IFS=/
@@ -1629,9 +1670,64 @@ dir_in() { # dir_in <root> [deep]: dir_hit's answer for DA against one name of t
   [[ director == $first ]]
 }
 MSG_DIRECTOR="director/ is the human's personal workspace: read files there for context, never write, move or delete them"
+# git_hit <path>: whether the path is .git or in it, in any repository, a worktree's .git file included; not .git/info/exclude, which
+# ONBOARDING.md writes. In a path with a variable or a ~ its own words count. On Windows a name's trailing dots and spaces go, and
+# GIT~1 is .git's short name.
+git_hit() {
+  local p="${1//\\//}" seg rest IFS=/
+  [[ -n $p && $p != -* ]] || return 1
+  case $p in
+    /*|[A-Za-z]:*|'~'*|'$'*) ;;
+    *) case $ask_dir in ''|/*|[A-Za-z]:*) p="$ask_dir/$p" ;; *) p="$PWD/$ask_dir/$p" ;; esac ;;
+  esac
+  dir_abs "$p"; lower "$DA"; rest="${LC#/}/"
+  while [[ -n $rest ]]; do
+    seg="${rest%%/*}"; rest="${rest#*/}"
+    [[ $seg == [.g]* ]] || continue
+    while [[ $seg == .git*[.\ ] ]]; do seg="${seg%?}"; done
+    if [[ $seg == .git || $seg == .git:* || $seg == git~[0-9]* ]] || [[ $seg == .*[*?[]* && .git == $seg ]]; then
+      [[ $rest != info/exclude/ ]]; return
+    fi
+  done
+  return 1
+}
+MSG_GITDIR=".git holds the commit hooks and git's settings, so only git's own commands and 'bash tools/setup-clone.sh', which installs the hooks, write there"
+dir_no() { # dir_no <path> [deep]: blocks a write to director/ or .git
+  git_hit "$1" && block "$MSG_GITDIR"
+  dir_hit "$@" && block "$MSG_DIRECTOR"
+  return 0
+}
+# git_args: the files a sed or perl names, without its script, which may hold .git as text; and where a find starts or what it looks
+# for (find . -path ./.git -prune and find . -not -path './.git/*' leave .git out).
+git_args() {
+  local j a have=0 start=1
+  for ((j = cw + 1; j < m; j++)); do
+    a="${v[j]}"
+    if [[ $c == find ]]; then
+      case $a in
+        -path|-ipath|-wholename|-iwholename|-name|-iname)
+          start=0
+          [[ ${v[j-1]} == '!' || ${v[j-1]} == '\!' || ${v[j-1]} == -not || ${v[j+2]:-} == -prune ]] || { git_hit "${v[j+1]:-}" && block "$MSG_GITDIR"; }
+          ((j++)) ;;
+        -*|'('|'\('|'!'|'\!') start=0 ;;
+        *) ((start)) && git_hit "$a" && block "$MSG_GITDIR" ;;
+      esac
+      continue
+    fi
+    case $a in
+      '') ;;
+      -f|--file|--expression) have=1; ((j++)) ;;
+      --expression=*|--file=*) have=1 ;;
+      -*e) have=1; [[ $c == sed && $a == -i* ]] || ((j++)) ;;
+      -*) ;;
+      *) if ((have)); then git_hit "$a" && block "$MSG_GITDIR"; else have=1; fi ;;
+    esac
+  done
+  return 0
+}
 dir_segment() {
   local a c j last="" deep="" dest="" flags="" win=0
-  for a in ${outs[@]+"${outs[@]}"}; do dir_hit "$a" && block "$MSG_DIRECTOR"; done
+  for a in ${outs[@]+"${outs[@]}"}; do dir_no "$a"; done
   ((cw < m)) || return 0
   lower "${v[cw]}"; c="${LC##*[/\\]}"; c="${c%.exe}"
   case $c in
@@ -1645,38 +1741,39 @@ dir_segment() {
       for a in "${v[@]:cw+1}"; do
         a="${a%,}"
         if [[ $c == mv || $c == mo* || $c == mi ]] && [[ $a == . || $a == ./ || $a == .. || $a == ../ ]]; then continue; fi   # the folder it moves to
-        dir_hit "$a" "$deep" && block "$MSG_DIRECTOR"
+        dir_no "$a" "$deep"
       done ;;
     tee|touch|mkdir|truncate|chmod|chown|patch|new-item|ni|md|set-content|sc|add-content|ac|clear-content|clc|out-file|tee-object)
-      for a in "${v[@]:cw+1}"; do dir_hit "$a" && block "$MSG_DIRECTOR"; done ;;
+      for a in "${v[@]:cw+1}"; do dir_no "$a"; done ;;
     sed|perl)
       for a in "${v[@]:cw+1}"; do [[ $a == --in-place* || $a =~ ^-[a-zA-Z0-9]*i ]] && deep=1; done
-      [[ -n $deep ]] && for a in "${v[@]:cw+1}"; do dir_hit "$a" && block "$MSG_DIRECTOR"; done ;;
+      [[ -n $deep ]] && { git_args; for a in "${v[@]:cw+1}"; do dir_hit "$a" && block "$MSG_DIRECTOR"; done; } ;;
     cp|ln|install|rsync|scp|copy-item|cpi|copy)
       for ((j = cw + 1; j < m; j++)); do
         a="${v[j]}"; lower "$a"
         case $LC in
           -t|--target-directory|-destination) dest="${v[j+1]:-}"; ((j++)) ;;
           --target-directory=*) dest="${a#*=}" ;;
+          --exclude|--include|--exclude-from|--include-from|--filter) ((j++)) ;;
           -*) ;;
-          *) last="$a" ;;
+          *) last="$a"; [[ $c == ln ]] && git_hit "$a" && block "$MSG_GITDIR" ;;   # a link into .git is a way in
         esac
       done
-      dir_hit "${dest:-$last}" && block "$MSG_DIRECTOR" ;;
-    dd) for a in "${v[@]:cw+1}"; do [[ $a == of=* ]] && dir_hit "${a#of=}" && block "$MSG_DIRECTOR"; done ;;
+      dir_no "${dest:-$last}" ;;
+    dd) for a in "${v[@]:cw+1}"; do [[ $a == of=* ]] && dir_no "${a#of=}"; done ;;
     curl|wget|tar|unzip|invoke-webrequest|iwr|expand-archive)
       for ((j = cw + 1; j < m; j++)); do
         lower "${v[j]}"
         case $c:$LC in
           curl:-o|curl:--output|curl:--output-dir|wget:-o|wget:-p|wget:--output-document|tar:-c|tar:--directory|unzip:-d|*:-outfile|*:-destinationpath)
-            dir_hit "${v[j+1]:-}" && block "$MSG_DIRECTOR" ;;
-          tar:-*c*f|tar:c*f) dir_hit "${v[j+1]:-}" && block "$MSG_DIRECTOR" ;;
-          *:--output=*|*:--output-document=*|*:--directory=*) dir_hit "${v[j]#*=}" && block "$MSG_DIRECTOR" ;;
+            dir_no "${v[j+1]:-}" ;;
+          tar:-*c*f|tar:c*f) dir_no "${v[j+1]:-}" ;;
+          *:--output=*|*:--output-document=*|*:--directory=*) dir_no "${v[j]#*=}" ;;
         esac
       done ;;
     find)
       for a in "${v[@]:cw+1}"; do [[ $a == -delete || $a == rm || $a == mv ]] && deep=1; done
-      [[ -n $deep ]] && for a in "${v[@]:cw+1}"; do dir_hit "$a" && block "$MSG_DIRECTOR"; done ;;
+      [[ -n $deep ]] && { git_args; for a in "${v[@]:cw+1}"; do dir_hit "$a" && block "$MSG_DIRECTOR"; done; } ;;
   esac
   return 0
 }
@@ -2366,6 +2463,11 @@ isbash=0; [[ $bare_g =~ (^|[^[:alnum:]_.-])([Bb][Aa])?[Ss][Hh]([[:space:]]|$) ]]
 # A gh command (quotes removed, as the shell reads it) is read for the gh auth token rule too (B39).
 lower "$real"; isdir=0
 [[ $LC == *director* || $LC =~ (^|[^[:alnum:]_.-])(rm|rmdir|mv|remove-item|ri|del|erase|rd|move-item|mi|move)[[:space:]] ]] && isdir=1
+# So is one that names .git (quotes in the name, a glob or the short name GIT~1 included), or that runs inside it.
+q="[\\\"']*"
+[[ $PWD == *[/\\].git* || $LC =~ \.$q[g]$q[i]$q[t]$q([^[:alnum:]_-]|$) || $LC =~ (^|[^[:alnum:]_])(git~[0-9]|\.[git]*[*?[]) ]] && isdir=1
+# A command that names a deploy tool of release.md is read for ask_deploy.
+isdep=0; [[ ${LC//[\"\'\\]/} =~ (vercel|netlify|(^|[^[:alnum:]_.-])(vc|ntl)[[:space:]]) ]] && isdep=1
 gh_pre=0; [[ ${real//[\"\'\\]/} =~ (^|[^[:alnum:]_.-])gh[[:space:]] ]] && gh_pre=1
 # T334: a command that names records.sh (quotes removed, in any case) is read for the records.sh rule below, whatever runs it
 # (./tools/records.sh approve has no bash in front).
@@ -2401,7 +2503,7 @@ if ((!isgit)) && [[ $real == *'$('* || ( $tool != PowerShell && ( $real == *'`'*
 fi
 
 # B49: a view of a substitution in a command that isn't git's (vhang) is read by the hang rules only; no rule below judges it.
-((${vhang[vi]:-0} == 0)) && ((isgit || isbash || gh_pre || cnv || isrec || istool || isdir)) || continue
+((${vhang[vi]:-0} == 0)) && ((isgit || isbash || gh_pre || cnv || isrec || istool || isdir || isdep)) || continue
 
 seg='[^;&|]*'   # the destructive git rules are below the decoding of the command (B33)
 

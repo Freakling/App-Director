@@ -5641,6 +5641,24 @@ for c in 'ls director' 'cat director/notes.md' 'cp director/art/logo.png src/' '
 for c in 'Remove-Item -Recurse -Force director\art' 'Set-Content -Path director/x.md -Value y' 'Move-Item director/notes.md src' 'Copy-Item src/a -Destination director' '"x" | Out-File director/x.md' 'ri director/notes.md'; do asks_case 'exit 2' "$dir" "$c" PowerShell; done
 for c in 'Get-Content director/notes.md' 'Copy-Item director/art/a.png src' 'Get-ChildItem director'; do asks_case pass "$dir" "$c" PowerShell; done
 wait
+# B13: .git holds the commit hooks and git's settings: no command writes there but git's own and tools/setup-clone.sh.
+for c in 'cp x .git/hooks/pre-commit' 'echo x > .git/config' 'echo x>>./.git/hooks/pre-push' 'rm .git/hooks/pre-commit' 'rm -rf .git' 'mv .git/hooks old' 'mv x .git/hooks/pre-commit' 'chmod -x .git/hooks/pre-commit' \
+  "sed -i 's/a/b/' .git/config" "sed -i -e 's/a/b/' .git/config" "perl -pi -e 's/a/b/' .git/config" 'cat x | tee .git/hooks/pre-commit' 'cd .git && cp ../x hooks/pre-commit' 'cp x sub/../.git/config' \
+  'cp x "../asks-topic/.git"' 'cp x .GIT./config' 'cp x GIT~1/config' 'ln -s .git/hooks h' 'ln -sf ../../x .git/hooks/pre-commit' 'cp x .g*/config' 'cp x .g"it"/config' 'cp x "$PWD/.git/config"' 'find .git -name "pre-*" -delete' \
+  "find . -path './.git/hooks/*' -delete" 'git log -1 > .git/config' 'bash -c "cp x .git/hooks/pre-commit"' 'dd if=x of=.git/config' 'curl -o .git/hooks/pre-commit https://example.com' 'tar -xf a.tar -C .git/hooks' \
+  'touch .git/info/../config'; do asks_case 'exit 2' "$dir" "$c"; done
+wait
+mkdir -p "$dir/.git/hooks"; asks_case 'exit 2' "$dir/.git/hooks" 'rm -f pre-commit'
+for c in 'cat .git/config' 'cp .git/hooks/pre-commit src/' 'ls .git/hooks' 'grep -rn x .git/config > src/out' 'git status' 'git fetch origin topic' 'git worktree add ../w topic' 'git init sub/new' 'git commit -m "docs: rm .git/hooks/pre-commit > x"' \
+  'bash tools/setup-clone.sh' 'rm .gitignore' 'cp x .github/workflows/a.yml' 'echo x > .gitattributes' 'rm -r .githooks/old' 'cp x sub/repo.git' "find . -path ./.git -prune -o -name '*.tmp' -delete" "find . -name '*.tmp' -not -path './.git/*' -delete" \
+  "sed -i 's/.git/x/' src/a" 'rsync -a src/ ../copy --exclude .git' 'echo /App-Director/ >> .git/info/exclude'; do asks_case pass "$dir" "$c"; done
+for c in 'Copy-Item x .git\hooks\pre-commit' 'Set-Content -Path .git/config -Value y' 'Remove-Item .GIT/hooks/pre-commit' "'x' > .git\\config"; do asks_case 'exit 2' "$dir" "$c" PowerShell; done
+# A deploy to production asks (release.md: vercel --prod, netlify deploy --prod, a push to gh-pages); a preview doesn't.
+for c in 'npx vercel --prod' 'vercel deploy --prod' 'npx -y vercel@latest --prod' 'vercel --target=production' 'pnpm dlx vercel --prod' 'timeout 240 npx vercel --prod' 'npm run build && npx netlify deploy --prod --dir=dist' \
+  'npx netlify-cli deploy -p' 'bash -c "npx vercel --prod"' 'git push origin gh-pages' 'git push origin HEAD:gh-pages' 'git push origin topic:refs/heads/gh-pages' 'git subtree push --prefix dist origin gh-pages'; do asks_case ask "$dir" "$c"; done
+asks_case ask "$dir" 'npx vercel --prod' PowerShell; asks_case ask "$dir" 'npx.cmd netlify deploy --prod' PowerShell
+for c in 'npx vercel' 'vercel env pull' 'npx netlify deploy --dir=dist' 'netlify status' 'grep -rn "vercel --prod" .' 'echo npx vercel --prod' 'git commit -m "docs: run npx vercel --prod"' 'npm run build -- --prod'; do asks_case pass "$dir" "$c"; done
+wait
 # B82: Git Bash calls the temp folder /tmp, and $CLAUDE_PROJECT_DIR names it C:/...; both are the project's folder.
 case "${OSTYPE:-}" in
   msys*|cygwin*)
@@ -5658,8 +5676,8 @@ case "${OSTYPE:-}" in
   *) echo "  skip  director/ in Windows' temp folder, which Git Bash also calls /tmp" ;;
 esac
 bad_cases="$(cat "$work"/asks-[0-9]* 2>/dev/null)"
-[ -z "$bad_cases" ] && ok "the guard asks before a push to main, a tag, a release and a change of git's settings, not before reading them or pushing another branch, and keeps commands that write out of director/ ($n cases)" \
-  || bad "the guard asks before a push to main, a tag, a release and a change of git's settings, not before reading them or pushing another branch, and keeps commands that write out of director/" "$bad_cases"
+[ -z "$bad_cases" ] && ok "the guard asks before a push to main, a tag, a release, a deploy to production and a change of git's settings, not before reading them or pushing another branch, and keeps commands that write out of director/ and .git ($n cases)" \
+  || bad "the guard asks before a push to main, a tag, a release, a deploy to production and a change of git's settings, not before reading them or pushing another branch, and keeps commands that write out of director/ and .git" "$bad_cases"
 out="$(cd "$dir" && printf '{"tool_name":"Bash","tool_input":{"command":"git push origin main && git tag v2"}}' | bash "$src/framework/.claude/hooks/guard-commands.sh")"
 expect_output "it names each reason in one answer" '^\{"hookSpecificOutput":\{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"[^"]*push to main; create, move or delete the tag v2\."\}\}$' "$out"
 }
@@ -5882,6 +5900,16 @@ guard_write 0 "../director/x (outside the project root)" '../director/x'
 out="$(printf '%s' '{"tool_name":"Edit","tool_input":{"file_path":"director/x"}}' | env -u CLAUDE_PROJECT_DIR bash .claude/hooks/guard-protected.sh 2>&1)"
 got=$?
 if [ "$got" -eq 2 ]; then ok "blocks a relative path against the current directory when CLAUDE_PROJECT_DIR is unset"; else bad "guard-protected without CLAUDE_PROJECT_DIR exit $got, expected 2" "$out"; fi
+
+# .git holds the commit hooks and git's settings, in this repository or another; a worktree's .git is a file.
+guard_write 2 "a commit hook in .git" '.git/hooks/pre-commit'
+guard_write 2 "git's settings in another case" '.GIT/config'
+guard_write 2 "a commit hook in .git, by a Windows path" 'C:/git/Proj/.git/hooks/pre-commit' 'C:\git\Proj'
+guard_write 2 "a short name for .git" 'C:/git/Proj/GIT~1/config' 'C:\git\Proj'
+guard_write 2 "a worktree's .git file" '/srv/topic/.git' '/srv/proj'
+guard_write 0 ".git/info/exclude, which onboarding writes" 'C:/git/Proj/.git/info/exclude' 'C:\git\Proj'
+guard_write 0 ".githooks/, which isn't .git" 'C:/git/Proj/.githooks/pre-commit' 'C:\git\Proj'
+guard_write 0 ".gitignore" '.gitignore'
 
 # In a prototype (PROTOTYPE.md at the root) Edit and Write refuse the gates, which are main's: the hooks and the guard
 # (.githooks/, .claude/), tools/prototype.sh, tools/setup-clone.sh and the gitleaks files (T271). Its notes and the

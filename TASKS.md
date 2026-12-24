@@ -4,9 +4,21 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T68 · B13 · R1
+**Next IDs:** T68 · B15 · R1
 
 ## Queue
+
+### B14 · A session in OpenClaw can change another framework's plugin · done · S · agent · med
+- Touches: framework/.openclaw/plugin/core.js, tests/openclaw-plugin.mjs, CHANGELOG.md
+- Repro: with the App Director and Godot Director plugins in one gateway, have a session in an App Director project edit a file in OpenClaw's `extensions/godot-director` → expected: refused, as for `extensions/app-director` / actual: it passed
+- Source: Director-Driven-Development B86
+- Brief: Scope › Planned framework changes
+
+### B13 · Ways past the guards and the approval in OpenClaw, and writes into .git in both assistants · done · M · agent · high
+- Touches: framework/.openclaw/plugin/core.js, framework/.openclaw/plugin/index.js, framework/.claude/hooks/guard-commands.sh, framework/.claude/hooks/guard-protected.sh, tests/openclaw-plugin.mjs, selftest.sh, README.md, framework/.app-director/rules.md, CHANGELOG.md
+- Repro: in OpenClaw, run `bash "$R" "$A" S7 --hook --word ok --by prompt` with `R=tools/records.sh` and `A=approve` in the exec call's `env`; or write `.git/hooks/pre-commit` with a file tool or `cp`, in Claude Code too → expected: refused / actual: it ran, so an approval was forged or the commit gate was gone
+- Source: Director-Driven-Development B88
+- Brief: Scope › Planned framework changes
 
 ### B12 · A push to main, a tag or a release combined with some commands doesn't ask · done · S · agent · med
 - Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md

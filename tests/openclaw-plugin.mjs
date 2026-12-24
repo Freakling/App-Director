@@ -13,8 +13,10 @@ const plugin = path.join(app, ".openclaw", "plugin");
 // The plugin runs from a copy outside the project, as OpenClaw installs it.
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "adir-plugin-"));
 fs.cpSync(plugin, home, { recursive: true });
-process.env.OPENCLAW_STATE_DIR = path.join(home, "state"); // never the user's own OpenClaw
-const { agentOf, confirmOwner, fromPerson, judge, mayBuild, noteSession, projectOf, recordMessage, sessionContext, patchPaths, readsOnly, runGuard, watchResult } = await import(pathToFileURL(path.join(home, "core.js")));
+// Never the user's own OpenClaw, and not inside the plugin's folder, which is guarded by itself.
+const claw = fs.mkdtempSync(path.join(os.tmpdir(), "adir-claw-"));
+process.env.OPENCLAW_STATE_DIR = claw;
+const { agentOf, agentsOf, confirmOwner, fromPerson, judge, mayBuild, noteSession, projectOf, recordMessage, sessionContext, patchPaths, skillTriggers, readsOnly, runGuard, watchResult } = await import(pathToFileURL(path.join(home, "core.js")));
 
 let failed = 0;
 const check = (name, pass, detail) => {
@@ -47,6 +49,27 @@ const cases = [
   ["the guard reads the workdir", true, ["exec", { command: "cat approvals", workdir: ".app-director/state/records" }], "blocked"],
   ["an env that redirects git is refused", true, ["exec", { command: "git status", env: { GIT_DIR: "x" } }], "GIT_DIR"],
   ["another env passes", false, ["exec", { command: "git status", env: { CI: "1" } }]],
+  ["so does a time limit of the check", false, ["exec", { command: "bash tools/check.sh", env: { CHECK_TIMEOUT: "900", CHECK_WAIT: "full" }, timeoutSeconds: 3600, background: true }]],
+  ["an env that holds the command is refused", true, ["exec", { command: 'bash "$R" "$A" S7 --hook --word ok --by prompt', env: { R: "tools/records.sh", A: "approve" } }], "R, A in env"],
+  ["so is one that spells a reset", true, ["exec", { command: "$G $A $F", env: { G: "git", A: "reset", F: "--hard" } }], "G, A, F in env"],
+  ["so is one in a variable that may be set", true, ["exec", { command: "$CI $TERM $TZ", env: { CI: "git", TERM: "reset", TZ: "--hard" } }], "CI, TERM, TZ in env"],
+  ["so is another home folder", true, ["exec", { command: "git status", env: { HOME: "x" } }], "HOME in env"],
+  ["and on Windows", true, ["exec", { command: "git status", env: { USERPROFILE: "x", XDG_CONFIG_HOME: "y" } }], "USERPROFILE, XDG_CONFIG_HOME in env"],
+  ["a commit hook is never written", true, ["write", { path: ".git/hooks/pre-commit", content: "" }], ".git holds the commit hooks"],
+  ["nor git's settings, in another case", true, ["edit", { path: ".GIT/config" }], ".git holds the commit hooks"],
+  ["nor by a patch", true, ["apply_patch", { input: "*** Begin Patch\n*** Add File: .git/hooks/pre-commit\n+a\n*** End Patch" }], ".git holds the commit hooks"],
+  ["nor by a command", true, ["bash", { command: "cp x .git/hooks/pre-commit" }], ".git holds the commit hooks"],
+  ["nor from inside it", true, ["exec", { command: "cp ../x hooks/pre-commit", workdir: ".git" }], ".git"],
+  ["another framework's test results are never written", true, ["write", { path: path.join(claw, "godot-director", "models.json"), content: "{}" }], "setup"],
+  ["nor by a command either", true, ["exec", { command: "echo {} > ~/.openclaw/godot-director/models.json" }], "setup"],
+  ["an @ in front of a path doesn't hide director/", true, ["write", { path: "@director/x.txt", content: "x" }], "director/"],
+  ["nor .env", true, ["read", { path: "@.env" }], "credentials"],
+  ["nor does a file:// address", true, ["write", { path: pathToFileURL(path.join(app, "director", "x.txt")).href, content: "x" }], "director/"],
+  ["a second path in the call is judged too", true, ["write", { path: "src/x.txt", file_path: "director/x.txt", content: "x" }], "director/"],
+  ["and one under filePath", true, ["read", { path: "AGENTS.md", filePath: ".env" }], "credentials"],
+  ...(process.platform === "win32" ? [["nor does Git Bash's form of a drive", true, ["write", { path: "/" + app[0] + app.slice(2).replace(/\\/g, "/") + "/director/x.txt", content: "x" }], "director/"]] : []),
+  ["the project's own agent in another case is the same agent", false, ["sessions_spawn", { task: "x", agentId: "DDD" }, { sessionKey: "agent:ddd:main" }]],
+  ["a role in another case still needs a model", true, ["sessions_spawn", { task: "x", agentId: "DDD-Builder" }, { sessionKey: "agent:ddd-builder:main" }], "explicit model"],
   ["exec without a command is refused", true, ["exec", {}], "command"],
   ["a write in director/ is refused", true, ["write", { path: "director/x.txt", content: "x" }], "director/"],
   ["an edit there by absolute path is refused", true, ["edit", { path: path.join(app, "director", "x.txt") }], "director/"],
@@ -85,9 +108,17 @@ const cases = [
   ["changing the running plugin is refused", true, ["write", { path: path.join(home, "core.js"), content: "" }], "setup"],
   ["changing the installed plugin is refused", true, ["edit", { path: "~/.openclaw/extensions/app-director/core.js" }], "setup"],
   ["so is a command that names it", true, ["exec", { command: "rm -r ~/.openclaw/extensions/app-director" }], "setup"],
+  ["so is changing another framework's plugin", true, ["edit", { path: "~/.openclaw/extensions/godot-director/core.js" }], "setup"],
+  ["the one in the state folder too", true, ["edit", { path: path.join(claw, "extensions", "godot-director", "core.js") }], "setup"],
+  ["or a command that does", true, ["exec", { command: "rm -r ~/.openclaw/extensions/godot-director" }], "setup"],
+  ["or one of the third", true, ["exec", { command: "cp x ~/.openclaw/extensions/saas-all-the-things/core.js" }], "setup"],
+  ["the project's own copy of the plugin can be read", false, ["exec", { command: "cat .openclaw/plugin/core.js" }]],
   ["another tool passes", false, ["web_search", { query: "x" }]],
 ];
-const results = await Promise.all(cases.map(([, , args]) => call(...args)));
+// Four at a time: a guard past its time limit blocks, and the selftest runs this beside other work.
+const results = [];
+let next = 0;
+await Promise.all([1, 2, 3, 4].map(async () => { while (next < cases.length) { const i = next++; results[i] = await call(...cases[i][2]); } }));
 cases.forEach(([name, refused, , text], i) => {
   const r = results[i];
   check(name, refused ? r?.block === true && r.blockReason.includes(text) : r === undefined, r ?? "passed");
@@ -97,6 +128,8 @@ const asked = await call("exec", { command: "git push origin main" });
 check("a push to main asks the human, once", asked?.requireApproval?.allowedDecisions.join() === "allow-once,deny" && asked.requireApproval.description.includes("push to main")
   && asked.requireApproval.description.includes("git push origin main") && !asked.block, asked ?? "passed");
 check("a push of another branch doesn't", (await call("exec", { command: "git push origin topic" })) === undefined);
+const deploy = await call("exec", { command: "npx vercel --prod" });
+check("so does a deploy to production", deploy?.requireApproval?.description.includes("deploy to production") === true && !deploy.block, deploy ?? "passed");
 
 const missing = await runGuard(app, "no-such-guard.sh", { tool_input: {} });
 check("a guard that can't run blocks the call", missing?.block === true && missing.blockReason.includes("couldn't run"), missing ?? "passed");
@@ -112,6 +145,8 @@ check("an agent whose cwd is the project is in it", projectOf(config({ cwd: app,
 check("so is one whose workspace is the project, without a cwd", projectOf(config({}), "a", () => app) === app);
 check("a cwd elsewhere counts before the workspace", projectOf(config({ cwd: other }), "a", () => app) === null);
 check("another agent isn't in it", projectOf(config({ cwd: app }), "b", () => other) === null);
+check("an agent's id is matched in any case", projectOf({ agents: { entries: { Meet: { cwd: app } } } }, "meet", () => other) === app);
+check("and in a list of agents", projectOf({ agents: { list: [{ id: "Meet", cwd: app }] } }, "meet", () => other) === app && agentsOf({ agents: { list: [{ id: "Meet" }] } })[0].id === "meet");
 check("without settings no agent is", projectOf(undefined, "a") === null);
 
 check("a session key names its agent", agentOf({ sessionKey: "agent:ddd:subagent:1" }) === "ddd" && agentOf({}) === undefined);
@@ -129,11 +164,15 @@ fs.writeFileSync(path.join(sdk, "package.json"), '{"name":"openclaw","type":"mod
 fs.writeFileSync(path.join(sdk, "entry.js"), "export const definePluginEntry = (entry) => entry;");
 const entry = (await import(pathToFileURL(path.join(home, "index.js")))).default;
 const hooks = {};
-const settings = { agents: { entries: { a: { cwd: app }, b: { cwd: other } } } };
+const settings = { agents: { entries: { a: { cwd: app }, b: { cwd: other } } }, plugins: { entries: { "app-director": { config: { buildAnyway: ["x/y"] } } } } };
 entry.register({ on: (name, fn) => (hooks[name] = fn), runtime: { config: { current: () => settings }, agent: { resolveAgentWorkspaceDir: () => other } } });
 const bad = { toolName: "exec", params: { command: "git reset --hard" } };
-check("the tool hook refuses for the project's agent", (await hooks.before_tool_call(bad, { agentId: "a" }))?.block === true);
-check("and for its subagent, known by the session key", (await hooks.before_tool_call(bad, { sessionKey: "agent:a:subagent:1" }))?.block === true);
+// The model may build here, so what refuses is the guard, by its own words, and not the rule for a model that may not.
+const model = { modelProviderId: "x", modelId: "y" };
+const byGuard = async (ctx) => { await hooks.before_prompt_build({}, { ...ctx, trigger: undefined, ...model }); return (await hooks.before_tool_call(bad, ctx))?.blockReason?.includes("git reset") === true
+  && (await hooks.before_tool_call({ toolName: "exec", params: { command: "touch src/x.txt" } }, ctx)) === undefined; };
+check("the guard refuses for the project's agent", await byGuard({ agentId: "a" }));
+check("and for its subagent, known by the session key", await byGuard({ sessionKey: "agent:a:subagent:1" }));
 check("but not for an agent elsewhere", (await hooks.before_tool_call(bad, { agentId: "b" })) === undefined);
 check("a call without an agent is refused", (await hooks.before_tool_call({ toolName: "read", params: { path: "x" } }, {}))?.block === true);
 check("the prompt hook adds the context for the project's agent only", (await hooks.before_prompt_build({}, { agentId: "a" }))?.appendSystemContext.startsWith("# App Director project:")
@@ -142,8 +181,8 @@ check("the prompt hook adds the context for the project's agent only", (await ho
 for (const c of ["git grep -n x", "git --no-pager log -5 --oneline", "git diff HEAD -- src", "rg -n x src", "cat AGENTS.md", "Get-Content src/a.ts", "Select-String -Path src/*.ts -Pattern x", "git show HEAD:AGENTS.md", "git log --pretty=oneline"]) check(`reads only: ${c}`, readsOnly(c));
 for (const c of ["", "touch x", "cat a > b", "ls; rm x", "ls && rm x", "ls | tee x", "cat $(rm x)", "cat `rm x`", "ls\nrm x", "git commit -m x", "git -c a=b log", "git diff --output=x", "git diff --outp x", 'git diff "--out"put=x', "git grep -O x", "git grep -nOvi x", "git grep --open-files x", "git log --ext-diff", "rg --pre sh x", "find . -delete", "sed -i s/a/b/ x", "git stash", "git branch -D x", "node x.js"]) check(`doesn't only read: ${c}`, !readsOnly(c));
 // Models: only one that passed the doctor's test, or that the human lets through, builds.
-fs.mkdirSync(path.join(home, "state", "app-director"), { recursive: true });
-fs.writeFileSync(path.join(home, "state", "app-director", "models.json"), JSON.stringify({ "a/good": { pass: true }, "a/bad": { pass: false, failed: "does the next task", missed: ["x"] } }));
+fs.mkdirSync(path.join(claw, "app-director"), { recursive: true });
+fs.writeFileSync(path.join(claw, "app-director", "models.json"), JSON.stringify({ "a/good": { pass: true }, "a/bad": { pass: false, failed: "does the next task", missed: ["x"] } }));
 check("a model that passed may build", !mayBuild("a/good").no && !mayBuild("a/good").warning);
 check("one that failed, one never tested and one unknown may not", mayBuild("a/bad").no.includes("failed") && mayBuild("a/new").no.includes("hasn't been tested") && Boolean(mayBuild(undefined).no));
 check("one the human lets through may, with a warning", !mayBuild("a/bad", ["a/bad"]).no && mayBuild("a/bad", ["a/bad"]).warning.includes("anyway"));
@@ -153,9 +192,9 @@ check("and runs no command that could", (await unfit("exec", { command: "npm run
 check("and still reads", (await unfit("read", { path: "AGENTS.md" })) === undefined && (await unfit("exec", { command: "git log -3" })) === undefined);
 check("its session is told so, and one let through is told to warn", sessionContext(app, "ddd", [], mayBuild("a/bad")).includes("not change files") && sessionContext(app, "ddd", [], mayBuild("a/bad", ["a/bad"])).includes("Warning:"));
 for (const command of ["node .openclaw/doctor.mjs --build-anyway a/bad", "node .openclaw/setup.mjs --apply", "echo {} > ~/.openclaw/app-director/models.json", "node .openclaw/doctor.mjs --accept-identity"]) check(`a session never runs: ${command}`, (await call("exec", { command }))?.block === true);
-check("a session writes no test result", (await call("write", { path: path.join(home, "state", "app-director", "models.json"), content: "{}" }))?.block === true);
+check("a session writes no test result", (await call("write", { path: path.join(claw, "app-director", "models.json"), content: "{}" }))?.block === true);
 noteSession(app, { sessionKey: "agent:ddd:main" });
-check("a session is noted for the doctor", JSON.parse(fs.readFileSync(path.join(home, "state", "app-director", "sessions.json"), "utf8"))[app.replace(/\\/g, "/")].agent === "ddd");
+check("a session is noted for the doctor", JSON.parse(fs.readFileSync(path.join(claw, "app-director", "sessions.json"), "utf8"))[app.replace(/\\/g, "/")].agent === "ddd");
 process.env.APP_DIRECTOR_QUALIFY = app;
 const test = async (toolName, params) => (await judge(app, { toolName, params }, { sessionKey: "agent:main:main" }, undefined, "untested"))?.block === true;
 check("in the test, the check, reading and changes in the app pass", !(await test("exec", { command: "bash tools/check.sh --fast --if-changed" })) && !(await test("read", { path: "AGENTS.md" })) && !(await test("write", { path: "src/x.txt", content: "x" })));
@@ -212,6 +251,49 @@ check("a subagent's summary is never approved", told.includes("nothing was appro
 check("a session can't send itself a message as the human", (await call("exec", { command: "openclaw gateway call chat.send --params x" }))?.block === true
   && (await call("exec", { command: "openclaw agent --message ok" }))?.block === true);
 
+for (const tool of ["bash", "node_exec"]) {
+  const out = sh("summary", ".app-director/state/sum.md"), n = /summary (S\d+)/.exec(out)?.[1];
+  await watchResult(app, { toolName: tool, params: { command: "bash tools/records.sh summary .app-director/state/sum.md" }, result: out }, typed);
+  check(`a summary registered with ${tool} is tied to its session`, (await say(`ok ${n}`)).includes(`approved summary ${n}`) && (await confirmOwner(app, { senderIsOwner: true }, typed)) === undefined && state(n) === "approved", state(n));
+  id = n;
+}
+// The approval hook fails, or hangs: nothing it recorded or left stands, nothing it started goes on, and the run stops.
+const hookFile = path.join(home, "guards", "record-approval.sh"), realHook = fs.readFileSync(hookFile, "utf8");
+fs.writeFileSync(hookFile, "exit 1\n");
+await say("wait, change the second line");
+check("a failed approval hook withdraws an earlier approval", state(id) === "withdrawn", state(id));
+check("a tool call before the run is stopped is refused", (await call("bash", { command: "git status" }, typed))?.blockReason?.includes("couldn't run") === true);
+await say("again");
+check("and the run is stopped, the owner's too", (await confirmOwner(app, { senderIsOwner: true }, typed))?.outcome === "block" && (await confirmOwner(app, { senderIsOwner: true }, typed)) === undefined);
+fs.writeFileSync(hookFile, realHook);
+id = await register(typed);
+fs.writeFileSync(hookFile, `bash tools/records.sh approve ${id} --hook --word ok --by prompt >/dev/null 2>&1\n( sleep 14; : > "${path.join(home, "late").replace(/\\/g, "/")}" ) &\nsleep 30\n`);
+const began = Date.now();
+await say(`ok ${id}`);
+const took = Date.now() - began;
+check("one that hangs after it recorded an approval is ended in time, and the approval withdrawn", took < 25000 && state(id) === "withdrawn" && (await confirmOwner(app, { senderIsOwner: false }, typed))?.outcome === "block", { took, state: state(id) });
+await new Promise((done) => setTimeout(done, Math.max(0, 18000 - took)));
+check("with every process it started", !fs.existsSync(path.join(home, "late")));
+fs.writeFileSync(hookFile, realHook);
+check("and the next message is read again", (await say("hello")) === "" && (await confirmOwner(app, { senderIsOwner: true }, typed)) === undefined);
+// The last commit's tools/check.cfg is kept while the working copy's differs. The app is made a repository with a commit first.
+const git = (...args) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: app, encoding: "utf8" });
+git("add", "-f", "tools/check.cfg"); git("commit", "-qm", "cfg", "--", "tools/check.cfg");
+const cfg = path.join(app, "tools", "check.cfg"), kept = path.join(app, ".app-director", "state", "records", "claude", "head-check.cfg"), was = fs.readFileSync(cfg);
+for (const [tool, params] of [["write", { path: "tools/check.cfg" }], ["edit", { file_path: cfg }], ["apply_patch", { input: "*** Begin Patch\n*** Update File: tools/check.cfg\n*** End Patch" }], ["exec", { command: "sed -i s/a/b/ tools/check.cfg" }]]) {
+  fs.rmSync(kept, { force: true });
+  fs.appendFileSync(cfg, "\n; changed\n");
+  await watchResult(app, { toolName: tool, params, result: "" }, typed);
+  check(`the watch runs after ${tool} changes tools/check.cfg`, fs.existsSync(kept));
+}
+fs.writeFileSync(cfg, was);
+fs.rmSync(kept, { force: true });
+const bare = path.join(home, "bare");
+fs.mkdirSync(path.join(bare, ".agents", "skills"), { recursive: true });
+fs.mkdirSync(path.join(bare, ".claude", "skills", "x"), { recursive: true });
+fs.writeFileSync(path.join(bare, ".claude", "skills", "x", "SKILL.md"), "---\nname: x\ndescription: does x\n---\n");
+check("an empty skills folder doesn't hide the one with skills", skillTriggers(bare).includes("- x: does x"));
+
 const text = sessionContext(app);
 const rules = fs.readFileSync(path.join(app, ".app-director", "rules.md"), "utf8").replace(/\r\n/g, "\n").trim();
 const agents = fs.readFileSync(path.join(app, "AGENTS.md"), "utf8").replace(/\r\n/g, "\n").trim();
@@ -220,5 +302,5 @@ check("and when to use each skill", /^- next-task: .{20}/m.test(text) && text.in
 check("but not a skill only the human starts", !/^- drift-reset:/m.test(text));
 check("and is told first what to do when the text is cut", text.indexOf("truncated") > 0 && text.indexOf("truncated") < 600);
 
-fs.rmSync(home, { recursive: true, force: true });
+for (const dir of [home, claw]) fs.rmSync(dir, { recursive: true, force: true });
 process.exit(failed ? 1 : 0);

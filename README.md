@@ -165,7 +165,7 @@ your-app/
 ├── .claude/hooks/              runs the fast tier before a turn ends, for a session that changed code;
 │                               records your approval of a summary and blocks the assistant from
 │                               recording one; blocks risky git commands, and asks you before a push to main, a tag, a
-│                               release or a change of git's settings; says at session start when the
+│                               release, a production deploy or a change of git's settings; says at session start when the
 │                               project is behind the latest release, and lists the processes
 │                               an ended session left behind
 ├── .claude/settings.json       permissions, hooks, timeouts
@@ -190,7 +190,7 @@ The full rules are in `.app-director/rules.md`, and the assistant reads them eve
 - **Logic lives in the logic layer, not the UI.** Screens display state and call services. They never fetch data directly or hold business logic. The check fails when they do.
 - **No secrets in source.** Credentials live in `.env` files (gitignored) and platform secrets. The check (gitleaks) fails when a credential is found in the working tree; the pre-commit hook also scans staged changes. A false positive can be allowlisted with a fingerprint in `.gitleaksignore` and a reason in `product/decisions.md`, with the human's approval.
 - **Done means the check passes,** and the work is committed only with your approval.
-- **Guarded git:** in Claude Code and OpenClaw, force-push, `reset --hard`, `--no-verify` and other work-destroying commands are blocked by a hook.
+- **Guarded git:** in Claude Code and OpenClaw, force-push, `reset --hard`, `--no-verify` and other work-destroying commands are blocked by a hook, which asks you before a push to main or `gh-pages`, a tag, a GitHub release, a deploy to production and a change of git's settings, and refuses writes to `director/` and `.git`. It's a strong safety net, not a guarantee.
 
 ### Context and token use
 
