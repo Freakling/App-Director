@@ -1513,7 +1513,7 @@ out="$(bash "$src/install.sh" --tools=openclaw "$claw_app" 2>&1)"; expect_status
 [ ! -e "$claw_app/.claude" ] && [ ! -e "$claw_app/CLAUDE.md" ] && [ -f "$claw_app/.agents/skills/next-task/SKILL.md" ] && [ -f "$claw_app/AGENTS.md" ] \
   && ok "OpenClaw alone gets the core and its skills, and no Claude files" || bad "OpenClaw alone gets the core and its skills, and no Claude files" "$(ls -A "$claw_app")"
 _guards_same=1
-for _g in guard-commands.sh guard-protected.sh record-paths.sh; do
+for _g in guard-commands.sh guard-protected.sh record-approval.sh record-paths.sh record-watch.sh; do
   cmp -s "$src/framework/.claude/hooks/$_g" "$claw_app/.openclaw/plugin/guards/$_g" || _guards_same=0
 done
 [ "$_guards_same" -eq 1 ] && [ ! -e "$src/framework/.openclaw/plugin/guards" ] && ok "the OpenClaw plugin gets copies of the guards, which have one source" \

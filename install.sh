@@ -166,7 +166,7 @@ if has_tool openclaw; then
   mkdir -p "$ship/.agents"
   cp -R "$src/framework/.claude/skills" "$ship/.agents/skills"
   mkdir -p "$ship/.openclaw/plugin/guards"
-  for guard in guard-commands.sh guard-protected.sh record-paths.sh; do
+  for guard in guard-commands.sh guard-protected.sh record-approval.sh record-paths.sh record-watch.sh; do
     cp "$src/framework/.claude/hooks/$guard" "$ship/.openclaw/plugin/guards/$guard"
   done
   list_files "$ship" > "$tmp/paths"

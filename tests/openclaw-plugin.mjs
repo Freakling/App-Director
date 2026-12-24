@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const app = path.resolve(process.argv[2]);
@@ -12,7 +13,7 @@ const plugin = path.join(app, ".openclaw", "plugin");
 // The plugin runs from a copy outside the project, as OpenClaw installs it.
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "adir-plugin-"));
 fs.cpSync(plugin, home, { recursive: true });
-const { agentOf, judge, projectOf, sessionContext, patchPaths, runGuard } = await import(pathToFileURL(path.join(home, "core.js")));
+const { agentOf, confirmOwner, fromPerson, judge, projectOf, recordMessage, sessionContext, patchPaths, runGuard, watchResult } = await import(pathToFileURL(path.join(home, "core.js")));
 
 let failed = 0;
 const check = (name, pass, detail) => {
@@ -118,8 +119,52 @@ check("the tool hook refuses for the project's agent", (await hooks.before_tool_
 check("and for its subagent, known by the session key", (await hooks.before_tool_call(bad, { sessionKey: "agent:a:subagent:1" }))?.block === true);
 check("but not for an agent elsewhere", (await hooks.before_tool_call(bad, { agentId: "b" })) === undefined);
 check("a call without an agent is refused", (await hooks.before_tool_call({ toolName: "read", params: { path: "x" } }, {}))?.block === true);
-check("the prompt hook adds the context for the project's agent only", hooks.before_prompt_build({}, { agentId: "a" })?.appendSystemContext === sessionContext(app)
-  && hooks.before_prompt_build({}, { agentId: "b" }) === undefined);
+check("the prompt hook adds the context for the project's agent only", (await hooks.before_prompt_build({}, { agentId: "a" }))?.appendSystemContext === sessionContext(app)
+  && (await hooks.before_prompt_build({}, { agentId: "b" })) === undefined);
+
+// The human's approval. The contexts are those a gateway of OpenClaw 2026.12.16 gave for each kind of message.
+const sh = (...args) => spawnSync(process.platform === "win32" ? path.join(process.env.ProgramFiles, "Git", "bin", "bash.exe") : "bash", ["tools/records.sh", ...args], { cwd: app, encoding: "utf8" }).stdout;
+const typed = { trigger: "user", sessionKey: "agent:a:main", sessionId: "s-1", senderId: "me", agentId: "a" };
+const others = {
+  "another session": { ...typed, senderId: undefined, inputProvenance: { kind: "inter_session", sourceTool: "sessions_send" } },
+  "a subagent's report": { ...typed, senderId: undefined, inputProvenance: { kind: "inter_session", sourceTool: "subagent_announce" } },
+  "a schedule": { ...typed, trigger: "cron", senderId: undefined, jobId: "j", inputProvenance: { kind: "internal_system", sourceTool: "cron" } },
+  "a subagent's task": { ...typed, senderId: undefined, sessionKey: "agent:a:subagent:1" },
+  "a message without a sender": { ...typed, senderId: undefined },
+};
+check("a typed message is a person's", fromPerson(typed) && fromPerson({ ...typed, inputProvenance: { kind: "external_user" } }));
+fs.writeFileSync(path.join(app, ".app-director", "state", "sum.md"), "## product/decisions.md\n+ - 2026-12-24 · tested\n");
+const register = async (ctx) => {
+  const command = "bash tools/records.sh summary .app-director/state/sum.md";
+  const out = sh("summary", ".app-director/state/sum.md");
+  await watchResult(app, { toolName: "exec", params: { command }, result: { content: [{ type: "text", text: out }] } }, ctx);
+  return /summary (S\d+)/.exec(out)?.[1];
+};
+const state = (id) => new RegExp(`^${id} \\S+ (\\S+)`, "m").exec(sh("status"))?.[1];
+const say = (prompt, ctx = typed) => recordMessage(app, { prompt }, ctx);
+let id = await register(typed);
+for (const [name, ctx] of Object.entries(others)) {
+  const told = await say(`ok ${id}`, ctx);
+  check(`${name} never approves`, !fromPerson(ctx) && told === "" && state(id) === "registered", { told, state: state(id) });
+}
+let told = await say(`Approve ${id}`);
+check("the director's typed approval is recorded, and the assistant is told", told.includes(`approved summary ${id}`) && state(id) === "approved", { told, state: state(id) });
+check("the owner's stands", (await confirmOwner(app, { senderIsOwner: true }, typed)) === undefined && state(id) === "approved");
+told = await say("wait, change the second line");
+check("any other message withdraws it", told.includes("withdrawn") && state(id) === "withdrawn", { told, state: state(id) });
+id = await register(typed);
+await say("ok");
+const blocked = await confirmOwner(app, { senderIsOwner: false }, typed);
+check("someone who isn't the owner approves nothing, and the run stops", blocked?.outcome === "block" && state(id) === "withdrawn", { blocked, state: state(id) });
+id = await register(typed);
+await say("ok");
+const early = await call("exec", { command: "git status" }, typed);
+check("an approval OpenClaw never confirmed as the owner's is withdrawn at the first tool call", early?.block === true && state(id) === "withdrawn", { early, state: state(id) });
+id = await register({ ...typed, sessionKey: "agent:a:subagent:1" });
+told = await say(`ok ${id}`);
+check("a subagent's summary is never approved", told.includes("nothing was approved") && state(id) === "registered", { told, state: state(id) });
+check("a session can't send itself a message as the human", (await call("exec", { command: "openclaw gateway call chat.send --params x" }))?.block === true
+  && (await call("exec", { command: "openclaw agent --message ok" }))?.block === true);
 
 const text = sessionContext(app);
 const rules = fs.readFileSync(path.join(app, ".app-director", "rules.md"), "utf8").replace(/\r\n/g, "\n").trim();

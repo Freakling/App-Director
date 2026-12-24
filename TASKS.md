@@ -4,9 +4,16 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T63 · B10 · R1
+**Next IDs:** T64 · B10 · R1
 
 ## Queue
+
+### T63 · Typing the approval word approves a records summary in OpenClaw · done · M · agent
+- Depends on: T61
+- Touches: framework/.openclaw/plugin/core.js, framework/.openclaw/plugin/index.js, framework/.app-director/procedures/design.md, install.sh, tests/openclaw-plugin.mjs, selftest.sh, README.md, CHANGELOG.md
+- Done when: the director's own typed approval is recorded, and a message from a subagent, a schedule or another session never is (test) · any other message withdraws an unused approval, as in Claude Code (test)
+- Source: Director-Driven-Development T358
+- Brief: -
 
 ### B9 · A shell command can change files in director/ · done · S · agent · med
 - Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md

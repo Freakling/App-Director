@@ -47,7 +47,7 @@ export function findBash() {
   return foundBash;
 }
 
-const GUARDS = ["guard-commands.sh", "guard-protected.sh", "record-paths.sh"];
+const GUARDS = ["guard-commands.sh", "guard-protected.sh", "record-approval.sh", "record-paths.sh", "record-watch.sh"];
 const refuse = (reason) => ({ block: true, blockReason: reason });
 
 // The guard's "ask" as an OpenClaw approval request. OpenClaw blocks the call on a no, on no answer in time, and when no
@@ -62,34 +62,38 @@ function approval(out, call) {
   } };
 }
 
-// Runs one guard script as Claude Code does: the call as JSON on stdin, exit 0 to let it pass, or to ask the human first
-// when it prints that decision. Anything else blocks, a guard that can't run or takes too long included.
-export function runGuard(root, script, call) {
+// Runs one of the scripts in guards/ as Claude Code runs its hooks: the call as JSON on stdin. Resolves to its exit code
+// and output, or to why it couldn't run.
+export function runScript(root, script, call, args = []) {
   return new Promise((resolve) => {
     let out = "";
     let child;
-    const cannot = (why) => resolve(refuse(`App Director: blocked: the guard ${script} couldn't run (${why}), so nothing passes. Tell the human.`));
     const gone = [script, ...GUARDS].find((f) => !fs.existsSync(path.join(HERE, "guards", f)));
-    if (gone) return cannot(`${gone} is missing`);
+    if (gone) return resolve({ why: `${gone} is missing` });
     try {
-      child = spawn(findBash(), [path.join(HERE, "guards", script).replace(/\\/g, "/")], {
+      child = spawn(findBash(), [path.join(HERE, "guards", script).replace(/\\/g, "/"), ...args], {
         cwd: root, windowsHide: true, timeout: GUARD_MS, killSignal: "SIGKILL",
         env: { ...process.env, CLAUDE_PROJECT_DIR: root },
       });
     } catch (e) {
-      return cannot(e.message);
+      return resolve({ why: e.message });
     }
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (out += d));
-    child.on("error", (e) => cannot(e.message));
-    child.on("close", (code, signal) => {
-      if (code === 0) resolve(approval(out, call));
-      else if (code === 2) resolve(refuse(out.trim() || `App Director: blocked by ${script}.`));
-      else cannot(signal ? "it took too long" : `exit ${code}: ${out.trim().slice(0, 300)}`);
-    });
+    child.on("error", (e) => resolve({ why: e.message }));
+    child.on("close", (code, signal) => resolve(signal ? { why: "it took too long" } : { code, out }));
     child.stdin.on("error", () => {});
     child.stdin.end(JSON.stringify(call));
   });
+}
+
+// Runs a guard: exit 0 lets the call pass, or asks the human first when the guard prints that decision. Anything else
+// blocks, a guard that can't run or takes too long included.
+export async function runGuard(root, script, call) {
+  const { code, out, why } = await runScript(root, script, call);
+  if (code === 0) return approval(out, call);
+  if (code === 2) return refuse(out.trim() || `App Director: blocked by ${script}.`);
+  return refuse(`App Director: blocked: the guard ${script} couldn't run (${why ?? `exit ${code}: ${out.trim().slice(0, 300)}`}), so nothing passes. Tell the human.`);
 }
 
 // The files a patch names: *** Add File, Update File, Delete File and Move to.
@@ -112,12 +116,67 @@ const inside = (folder, file) => {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 };
 
-const OWN_SETUP = "App Director: blocked: this changes OpenClaw's own setup, which holds the guards. Ask the human to do it.";
+const OWN_SETUP = "App Director: blocked: this changes OpenClaw's own setup, which holds the guards, or speaks for the human through it. Ask the human to do it.";
 
-// Whether a command names OpenClaw's settings file or the installed plugin, or runs the openclaw program to change its setup. It reads the text
+// Whether a command names OpenClaw's settings file or the installed plugin, or runs the openclaw program to change its setup or to send a message as
+// the human (openclaw agent, gateway call chat.send). It reads the text
 // only: a command that hides the name gets past it, and OpenClaw's own approvals are the second line.
 export const changesOpenClaw = (command) => /openclaw\.json|extensions[/\\]+app-director/i.test(command)
-  || /\bopenclaw(\.\w+)?["']?\s+(-\S+\s+)*["']?(config|configure|plugins?|hooks|onboard|setup|reset|uninstall|update|doctor|agents|approvals|exec-policy|gateway)\b/i.test(command);
+  || /\bopenclaw(\.\w+)?["']?\s+(-\S+\s+)*["']?(agent|automations|chat|config|configure|cron|message|sessions|tui|plugins?|hooks|onboard|setup|reset|uninstall|update|doctor|agents|approvals|exec-policy|gateway)\b/i.test(command);
+
+// The session and, in a subagent, the agent, as the scripts read them from Claude Code's hooks.
+function whoOf(ctx) {
+  const key = String(ctx.sessionKey ?? "");
+  const id = (v) => String(v).replace(/[^A-Za-z0-9_-]/g, "-").slice(-100);
+  return { session_id: id(ctx.sessionId ?? key), ...(/:subagent:/.test(key) ? { agent_id: id(key) } : {}) };
+}
+
+// --- the human's approval of a record summary --------------------------------------------------------
+// record-approval.sh judges the human's message and records it, as in Claude Code, and record-watch.sh ties a summary to
+// the session that registered it. What this file adds is who wrote the message, from OpenClaw's own labels: a person's
+// message has the trigger "user", a sender, and no origin but external_user. One from another session, a subagent or a
+// schedule has another origin or no sender, and never counts. A message OpenClaw doesn't label counts as no approval.
+export function fromPerson(ctx) {
+  const kind = ctx.inputProvenance?.kind;
+  return ctx.trigger === "user" && !ctx.jobId && Boolean(ctx.senderId) && (kind === undefined || kind === "external_user") && !whoOf(ctx).agent_id;
+}
+
+const unconfirmed = new Map(); // session → the summary approved this turn, until OpenClaw says the sender is the owner
+
+async function withdraw(root, session) {
+  const id = unconfirmed.get(session);
+  unconfirmed.delete(session);
+  if (id) await new Promise((done) => spawn(findBash(), ["tools/records.sh", "withdraw", id], { cwd: root, windowsHide: true, stdio: "ignore" }).on("close", done).on("error", done));
+  return id;
+}
+
+// before_prompt_build: records an approval, or withdraws an unused one, and returns what the assistant is told about it.
+export async function recordMessage(root, event, ctx) {
+  if (!fromPerson(ctx)) return "";
+  const who = whoOf(ctx);
+  const { code, out } = await runScript(root, "record-approval.sh", { ...who, prompt: String(event.currentUserMessage ?? event.prompt ?? "") }, ["prompt"]);
+  if (code !== 0) return "";
+  const id = /the human approved summary (S\d+)/.exec(out)?.[1];
+  if (id) unconfirmed.set(who.session_id, id);
+  return out.trim();
+}
+
+// before_agent_run, before the model reads the message: an approval stands only when the sender is OpenClaw's owner.
+export async function confirmOwner(root, event, ctx) {
+  const session = whoOf(ctx).session_id;
+  if (!unconfirmed.has(session)) return undefined;
+  if (event.senderIsOwner === true) { unconfirmed.delete(session); return undefined; }
+  const id = await withdraw(root, session);
+  return { outcome: "block", reason: "approval by someone who isn't the owner", message: `App Director: ${id} isn't approved, because OpenClaw doesn't know this sender as its owner. The owner approves from their own account (commands.ownerAllowFrom), or in a terminal in the project: bash tools/records.sh approve ${id}` };
+}
+
+// after_tool_call: a command that registered a summary ties it to its session.
+export async function watchResult(root, event, ctx) {
+  const tool = String(event.toolName ?? "").toLowerCase().replace(/^gateway_(?=exec$)/, "");
+  const command = event.params?.command;
+  if (tool !== "exec" || typeof command !== "string" || !command.includes("records.sh")) return;
+  await runScript(root, "record-watch.sh", { ...whoOf(ctx), tool_name: WINDOWS ? "PowerShell" : "Bash", tool_input: { command }, tool_response: JSON.stringify(event.result ?? "") });
+}
 
 // A session started from this one must work in the same project, where the guards see it. The reason it doesn't, or "".
 function leavesProject(root, p, ctx, projectOfAgent) {
@@ -134,8 +193,11 @@ export async function judge(root, event, ctx = {}, projectOfAgent = undefined) {
   const p = event.params ?? {};
   // Codex sessions name OpenClaw's own tools gateway_exec, node_exec and gateway_process.
   const tool = String(event.toolName ?? "").toLowerCase().replace(/^(gateway|node)_(?=(exec|process)$)/, "");
-  const session = String(ctx.sessionKey ?? "");
-  const who = { session_id: String(ctx.sessionId ?? session), ...(/:subagent:/.test(session) ? { agent_id: session } : {}) };
+  const who = whoOf(ctx);
+  if (unconfirmed.has(who.session_id)) {
+    await withdraw(root, who.session_id);
+    return refuse("App Director: blocked: OpenClaw didn't say whether the approval in this turn came from the owner, so it is withdrawn. The human can approve in their own terminal: bash tools/records.sh approve <id>.");
+  }
 
   // A Code Mode cell is a program that calls tools, and each of those calls comes here on its own.
   if (event.toolKind === "code_mode_exec") return undefined;

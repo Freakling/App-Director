@@ -1,6 +1,6 @@
 // App Director for OpenClaw: connects core.js to OpenClaw's hooks. framework-owned: replaced on upgrade.
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
-import { agentOf, judge, projectOf, sessionContext } from "./core.js";
+import { agentOf, confirmOwner, judge, projectOf, recordMessage, sessionContext, watchResult } from "./core.js";
 
 export default definePluginEntry({
   id: "app-director",
@@ -17,9 +17,19 @@ export default definePluginEntry({
       const root = project(ctx);
       return root ? judge(root, event, ctx, ofAgent) : undefined;
     }, { priority: 100 });
-    api.on("before_prompt_build", (_event, ctx) => {
+    api.on("after_tool_call", async (event, ctx) => {
       const root = project(ctx);
-      return root ? { appendSystemContext: sessionContext(root) } : undefined;
+      if (root) await watchResult(root, event, ctx);
+    });
+    api.on("before_prompt_build", async (event, ctx) => {
+      const root = project(ctx);
+      if (!root) return undefined;
+      const told = await recordMessage(root, event, ctx);
+      return { appendSystemContext: sessionContext(root), ...(told ? { appendContext: told } : {}) };
+    });
+    api.on("before_agent_run", async (event, ctx) => {
+      const root = project(ctx);
+      return root ? confirmOwner(root, event, ctx) : undefined;
     });
   },
 });
