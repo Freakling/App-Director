@@ -13,15 +13,31 @@ const plugin = path.join(app, ".openclaw", "plugin");
 // The plugin runs from a copy outside the project, as OpenClaw installs it.
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "adir-plugin-"));
 fs.cpSync(plugin, home, { recursive: true });
-const { agentOf, confirmOwner, fromPerson, judge, projectOf, recordMessage, sessionContext, patchPaths, runGuard, watchResult } = await import(pathToFileURL(path.join(home, "core.js")));
+const { agentOf, confirmOwner, fromPerson, judge, projectOf, recordMessage, sessionContext, patchPaths, readsOnly, runGuard, watchResult } = await import(pathToFileURL(path.join(home, "core.js")));
 
 let failed = 0;
 const check = (name, pass, detail) => {
   console.log(`  ${pass ? "ok   " : "FAIL "} openclaw plugin: ${name}`);
   if (!pass) { failed++; console.log("        " + JSON.stringify(detail)); }
 };
-const call = (toolName, params, ctx, extra) => judge(app, { toolName, params, ...extra }, ctx, (id) => (id === "mate" ? app : null));
+const call = (toolName, params, ctx, extra) => judge(app, { toolName, params, ...extra }, ctx, (id) => (/^(mate|ddd-(builder|reviewer|researcher))$/.test(id) ? app : null));
+const reviewer = { sessionKey: "agent:ddd-reviewer:subagent:1" }, researcher = { sessionKey: "agent:ddd-researcher:subagent:1" };
 const cases = [
+  ["the builder starts with a model", false, ["sessions_spawn", { task: "T1", agentId: "ddd-builder", model: "a/b" }]],
+  ["the builder doesn't start without one", true, ["sessions_spawn", { task: "T1", agentId: "ddd-builder" }], "explicit model"],
+  ["the builder writes", false, ["write", { path: "src/x.txt", content: "x" }, { sessionKey: "agent:ddd-builder:subagent:1" }]],
+  ["the reviewer reads", false, ["read", { path: "AGENTS.md" }, reviewer]],
+  ["the reviewer searches", false, ["exec", { command: 'git grep -n "Project rules"' }, reviewer]],
+  ["the reviewer never writes", true, ["write", { path: "src/x.txt", content: "x" }, reviewer], "only reads"],
+  ["the reviewer never patches", true, ["apply_patch", { input: "*** Begin Patch\n*** Add File: src/a.txt\n+a\n*** End Patch" }, reviewer], "only reads"],
+  ["the reviewer runs no command that writes", true, ["exec", { command: "touch src/x.txt" }, reviewer], "only read"],
+  ["nor in a session of its own", true, ["exec", { command: "touch src/x.txt" }, { sessionKey: "agent:ddd-reviewer:main" }], "only read"],
+  ["the reviewer starts nobody", true, ["sessions_spawn", { task: "x", agentId: "ddd-builder", model: "a/b" }, reviewer], "only reads"],
+  ["the reviewer uses no web", true, ["web_fetch", { url: "https://example.com" }, reviewer], "only reads"],
+  ["the researcher does", false, ["web_fetch", { url: "https://example.com" }, researcher]],
+  ["the researcher never writes", true, ["edit", { path: "src/x.txt" }, researcher], "only reads"],
+  ["a reader's command takes no env", true, ["exec", { command: "rg x", env: { RIPGREP_CONFIG_PATH: "y" } }, researcher], "env"],
+  ["a reader is still kept out of secrets", true, ["read", { path: ".env" }, reviewer], "credentials"],
   // name, expected (true = refused), arguments of call, text the reason holds
   ["a plain command passes", false, ["exec", { command: "git status" }]],
   ["a command the guard refuses is refused", true, ["exec", { command: "git reset --hard" }], "blocked"],
@@ -121,6 +137,13 @@ check("but not for an agent elsewhere", (await hooks.before_tool_call(bad, { age
 check("a call without an agent is refused", (await hooks.before_tool_call({ toolName: "read", params: { path: "x" } }, {}))?.block === true);
 check("the prompt hook adds the context for the project's agent only", (await hooks.before_prompt_build({}, { agentId: "a" }))?.appendSystemContext === sessionContext(app)
   && (await hooks.before_prompt_build({}, { agentId: "b" })) === undefined);
+
+for (const c of ["git grep -n x", "git --no-pager log -5 --oneline", "git diff HEAD -- src", "rg -n x src", "cat AGENTS.md", "Get-Content src/a.ts", "Select-String -Path src/*.ts -Pattern x", "git show HEAD:AGENTS.md", "git log --pretty=oneline"]) check(`reads only: ${c}`, readsOnly(c));
+for (const c of ["", "touch x", "cat a > b", "ls; rm x", "ls && rm x", "ls | tee x", "cat $(rm x)", "cat `rm x`", "ls\nrm x", "git commit -m x", "git -c a=b log", "git diff --output=x", "git diff --outp x", 'git diff "--out"put=x', "git grep -O x", "git grep -nOvi x", "git grep --open-files x", "git log --ext-diff", "rg --pre sh x", "find . -delete", "sed -i s/a/b/ x", "git stash", "git branch -D x", "node x.js"]) check(`doesn't only read: ${c}`, !readsOnly(c));
+const told0 = sessionContext(app, "ddd", ["ddd", "ddd-builder", "ddd-reviewer", "other"]);
+check("the project's agent is told which agents it can start", told0.includes('"ddd-builder"') && told0.includes('"ddd-reviewer"') && !told0.includes('"ddd-researcher"'));
+const role = sessionContext(app, "ddd-reviewer", []);
+check("a role's agent gets its instructions first", role.indexOf("review.md` and follow it exactly") > 0 && role.indexOf("review.md` and follow it exactly") < role.indexOf("## Skills") && !role.includes("tools: Read"));
 
 // The human's approval. The contexts are those a gateway of OpenClaw 2026.12.16 gave for each kind of message.
 const sh = (...args) => spawnSync(process.platform === "win32" ? path.join(process.env.ProgramFiles, "Git", "bin", "bash.exe") : "bash", ["tools/records.sh", ...args], { cwd: app, encoding: "utf8" }).stdout;

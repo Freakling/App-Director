@@ -8,6 +8,7 @@ export default definePluginEntry({
   description: "Gives an agent that works in an App Director project the project's rules, and runs the project's guards on its tool calls.",
   register(api) {
     const ofAgent = (id) => projectOf(api.runtime.config.current(), id, api.runtime.agent.resolveAgentWorkspaceDir);
+    const team = (root) => Object.keys(api.runtime.config.current()?.agents?.entries ?? {}).filter((id) => ofAgent(id) === root);
     const project = (ctx) => (agentOf(ctx) ? ofAgent(agentOf(ctx)) : null);
     // An error thrown here, or a wait past OpenClaw's time limit, blocks the call.
     api.on("before_tool_call", async (event, ctx) => {
@@ -25,7 +26,7 @@ export default definePluginEntry({
       const root = project(ctx);
       if (!root) return undefined;
       const told = await recordMessage(root, event, ctx);
-      return { appendSystemContext: sessionContext(root), ...(told ? { appendContext: told } : {}) };
+      return { appendSystemContext: sessionContext(root, agentOf(ctx), team(root)), ...(told ? { appendContext: told } : {}) };
     });
     api.on("before_agent_run", async (event, ctx) => {
       const root = project(ctx);

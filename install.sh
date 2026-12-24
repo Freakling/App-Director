@@ -23,7 +23,7 @@
 # Adapter files are the assistant's own paths: `.claude/` and `CLAUDE.md` for Claude Code, `.openclaw/` and
 # `.agents/skills/` for OpenClaw. The skills have one source, framework/.claude/skills: the installer copies
 # them to `.agents/skills`, where OpenClaw finds them. The guards have one source too, framework/.claude/hooks:
-# the OpenClaw plugin gets copies in `.openclaw/plugin/guards`. To add another assistant, add its files under
+# the OpenClaw plugin gets copies in `.openclaw/plugin/guards`, and of the agents in `.openclaw/plugin/roles`. To add another assistant, add its files under
 # framework/ and project/, its name to known_tools and its paths to list_files.
 
 set -eu
@@ -165,7 +165,8 @@ copy_list "$src/framework" "$ship" "$tmp/paths"
 if has_tool openclaw; then
   mkdir -p "$ship/.agents"
   cp -R "$src/framework/.claude/skills" "$ship/.agents/skills"
-  mkdir -p "$ship/.openclaw/plugin/guards"
+  mkdir -p "$ship/.openclaw/plugin/guards" "$ship/.openclaw/plugin/roles"
+  cp "$src/framework/.claude/agents/builder.md" "$src/framework/.claude/agents/reviewer.md" "$src/framework/.claude/agents/researcher.md" "$ship/.openclaw/plugin/roles/"
   for guard in guard-commands.sh guard-protected.sh record-approval.sh record-paths.sh record-watch.sh; do
     cp "$src/framework/.claude/hooks/$guard" "$ship/.openclaw/plugin/guards/$guard"
   done

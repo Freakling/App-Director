@@ -4,9 +4,16 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T64 · B10 · R1
+**Next IDs:** T65 · B10 · R1
 
 ## Queue
+
+### T64 · Builder, reviewer and researcher as OpenClaw agents · done · M · agent
+- Depends on: T61
+- Touches: framework/.openclaw/setup.mjs (new), framework/.openclaw/openclaw.mjs (new), framework/.openclaw/plugin/core.js, framework/.openclaw/plugin/index.js, framework/.app-director/procedures/next-task.md, framework/.app-director/procedures/refresh-model-sizing.md, project/AGENTS.md, install.sh, tests/openclaw-plugin.mjs, tests/openclaw-scripts.mjs (new), selftest.sh, README.md, CHANGELOG.md
+- Done when: each role starts through `sessions_spawn` in the repo with the model for the item's size (test) · the reviewer and the researcher can't write files or run commands that do (test)
+- Source: Director-Driven-Development T359
+- Brief: -
 
 ### T63 · Typing the approval word approves a records summary in OpenClaw · done · M · agent
 - Depends on: T61

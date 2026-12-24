@@ -31,6 +31,35 @@ export function projectOf(config, agentId, workspaceOf) {
 // The agent a hook's context belongs to: its id, or the one its session key names (agent:<id>:...).
 export const agentOf = (ctx) => ctx?.agentId ?? /^agent:([^:]+):/.exec(ctx?.sessionKey ?? "")?.[1];
 
+// --- the builder, the reviewer and the researcher ---------------------------------------------------
+// Each is an OpenClaw agent of its own, named <the project's agent>-<role> (.openclaw/setup.mjs sets them up). Their
+// instructions are in roles/, copies of Claude Code's agents the installer makes.
+const ROLES = ["builder", "reviewer", "researcher"];
+export const roleOf = (agentId) => ROLES.find((r) => String(agentId ?? "").endsWith(`-${r}`));
+const READER_TOOLS = ["read", "ls", "exec", "bash", "process", "view_image", "pdf", "dispatch_action", "tool_search", "tool_describe", "progress_card", "session_status"];
+const WEB_TOOLS = ["web_search", "web_fetch"];
+
+// Whether a command only reads: one program from a short list, with nothing that could start or write anything else.
+// It refuses more than it must (a | in a search text, too); a reader can search in another way.
+export function readsOnly(command) {
+  const c = String(command).trim();
+  if (!c || /[;&|<>$`(){}\r\n]/.test(c)) return false;
+  const plain = c.replace(/["'\\]/g, "");
+  if (/\s--(ou|ext|textc|op|pre(=|\s|$)|hostname)/i.test(plain)) return false; // git's and rg's options that write a file or run a program
+  if (/^git\s/.test(plain)) return /^git\s+(--no-pager\s+)?(grep|diff|log|show|status|blame|ls-files|rev-parse)(\s|$)/.test(plain) && !/\s-[a-zA-Z]*O/.test(plain);
+  return /^(grep|rg|ls|dir|cat|type|head|tail|wc|get-content|gc|get-childitem|gci|select-string|sls)(\s|$)/i.test(plain);
+}
+
+// Why a call isn't for someone who may only read, or "".
+function writes(tool, p, tools) {
+  if (!tools.includes(tool)) return `the tool ${tool} isn't one for reading`;
+  if (tool === "exec" || tool === "bash") {
+    if (Object.keys(p.env ?? {}).length) return "a command with env can do more than read";
+    if (!readsOnly(p.command)) return "a command may only read: one git grep, diff, log, show, status, blame or ls-files, or grep, rg, ls, cat, head, tail, wc, Get-Content, Get-ChildItem or Select-String, without | ; & < > $ ( ) { } or a backtick";
+  }
+  return "";
+}
+
 // Git's bash. On Windows a plain `bash` can be WSL's, which sees other paths, so Git's own is looked up.
 let foundBash;
 export function findBash() {
@@ -201,11 +230,19 @@ export async function judge(root, event, ctx = {}, projectOfAgent = undefined) {
 
   // A Code Mode cell is a program that calls tools, and each of those calls comes here on its own.
   if (event.toolKind === "code_mode_exec") return undefined;
+  const role = roleOf(agentOf(ctx));
+  if (role === "reviewer" || role === "researcher") {
+    const why = writes(tool, p, role === "researcher" ? [...READER_TOOLS, ...WEB_TOOLS] : READER_TOOLS);
+    if (why) return refuse(`App Director: blocked: the ${role} only reads, and ${why}. Report what you found instead.`);
+  }
   if (tool === "openclaw" || tool === "gateway" || (tool === "plugins" && !["list", "inspect", "search"].includes(p.action))) {
     return refuse(OWN_SETUP);
   }
   if (tool === "sessions_spawn" || tool === "sessions_create") {
     const why = leavesProject(root, p, ctx, projectOfAgent);
+    if (!why && roleOf(p.agentId) && !(typeof p.model === "string" && p.model.trim())) {
+      return refuse(`App Director: blocked: the ${roleOf(p.agentId)} is started with an explicit model, the one for the item's size (AGENTS.md › Project rules, Model sizing for OpenClaw), or this session's own model where that has none.`);
+    }
     return why ? refuse(`App Director: blocked: a session started with ${why} would work outside this project's guards. Start it without that.`) : undefined;
   }
   if (tool === "session_project" && p.action !== "list") {
@@ -272,13 +309,29 @@ export function skillTriggers(root) {
   return lines.length ? `Read \`${base}/<name>/SKILL.md\` and follow it when the request fits one of these, or starts with /<name>:\n${lines.join("\n")}` : "";
 }
 
+// What a role's agent is told about its role, or the project's agent about the roles it can start.
+function roleContext(agentId, team) {
+  const role = roleOf(agentId);
+  if (role) {
+    const file = path.join(HERE, "roles", `${role}.md`);
+    const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n").replace(/^---\n[\s\S]*?\n---\n/, "").replace(/<!--[\s\S]*?-->\n?/g, "").trim() : "";
+    const here = role === "builder" ? "In OpenClaw, Write and Edit are `write`, `edit` and `apply_patch`, and Bash is `exec`, which runs PowerShell on Windows."
+      : "In OpenClaw there is no Grep or Glob: search with `exec` and one command that only reads, such as `git grep -n text` or `git ls-files src`. Any other command is refused.";
+    return [`## You are the ${role}`, text, here];
+  }
+  const ready = ROLES.filter((r) => team.includes(`${agentId}-${r}`));
+  return ready.length ? ["## Your agents", `Start them with \`sessions_spawn\`, always with \`model\`: ${ready.map((r) => `the ${r} is agentId "${agentId}-${r}"`).join(", ")}.`] : [];
+}
+
 // What a session in the project is told: how to use this, the skills, the project's AGENTS.md and the rules. OpenClaw
 // cuts a plugin's text at a quarter of the model's context window, from the end, so the first lines say what to do then.
-export function sessionContext(root) {
+// agentId is the session's agent, team the ids of all agents that work in the project.
+export function sessionContext(root, agentId = "", team = []) {
   const read = (f) => (fs.existsSync(path.join(root, f)) ? fs.readFileSync(path.join(root, f), "utf8").replace(/\r\n/g, "\n").trim() : "");
   return [
     `# App Director project: ${root.replace(/\\/g, "/")}`,
     "You work in this project, and its instructions below come before your workspace's. When this text ends with a note that it was truncated, read `AGENTS.md` and `.app-director/rules.md` in the project before any work.",
+    ...roleContext(agentId, team),
     "## Skills", skillTriggers(root),
     "## AGENTS.md", read("AGENTS.md"),
     "## .app-director/rules.md", read(".app-director/rules.md"),
