@@ -13,7 +13,8 @@ const plugin = path.join(app, ".openclaw", "plugin");
 // The plugin runs from a copy outside the project, as OpenClaw installs it.
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "adir-plugin-"));
 fs.cpSync(plugin, home, { recursive: true });
-const { agentOf, confirmOwner, fromPerson, judge, projectOf, recordMessage, sessionContext, patchPaths, readsOnly, runGuard, watchResult } = await import(pathToFileURL(path.join(home, "core.js")));
+process.env.OPENCLAW_STATE_DIR = path.join(home, "state"); // never the user's own OpenClaw
+const { agentOf, confirmOwner, fromPerson, judge, mayBuild, noteSession, projectOf, recordMessage, sessionContext, patchPaths, readsOnly, runGuard, watchResult } = await import(pathToFileURL(path.join(home, "core.js")));
 
 let failed = 0;
 const check = (name, pass, detail) => {
@@ -135,11 +136,33 @@ check("the tool hook refuses for the project's agent", (await hooks.before_tool_
 check("and for its subagent, known by the session key", (await hooks.before_tool_call(bad, { sessionKey: "agent:a:subagent:1" }))?.block === true);
 check("but not for an agent elsewhere", (await hooks.before_tool_call(bad, { agentId: "b" })) === undefined);
 check("a call without an agent is refused", (await hooks.before_tool_call({ toolName: "read", params: { path: "x" } }, {}))?.block === true);
-check("the prompt hook adds the context for the project's agent only", (await hooks.before_prompt_build({}, { agentId: "a" }))?.appendSystemContext === sessionContext(app)
+check("the prompt hook adds the context for the project's agent only", (await hooks.before_prompt_build({}, { agentId: "a" }))?.appendSystemContext.startsWith("# App Director project:")
   && (await hooks.before_prompt_build({}, { agentId: "b" })) === undefined);
 
 for (const c of ["git grep -n x", "git --no-pager log -5 --oneline", "git diff HEAD -- src", "rg -n x src", "cat AGENTS.md", "Get-Content src/a.ts", "Select-String -Path src/*.ts -Pattern x", "git show HEAD:AGENTS.md", "git log --pretty=oneline"]) check(`reads only: ${c}`, readsOnly(c));
 for (const c of ["", "touch x", "cat a > b", "ls; rm x", "ls && rm x", "ls | tee x", "cat $(rm x)", "cat `rm x`", "ls\nrm x", "git commit -m x", "git -c a=b log", "git diff --output=x", "git diff --outp x", 'git diff "--out"put=x', "git grep -O x", "git grep -nOvi x", "git grep --open-files x", "git log --ext-diff", "rg --pre sh x", "find . -delete", "sed -i s/a/b/ x", "git stash", "git branch -D x", "node x.js"]) check(`doesn't only read: ${c}`, !readsOnly(c));
+// Models: only one that passed the doctor's test, or that the human lets through, builds.
+fs.mkdirSync(path.join(home, "state", "app-director"), { recursive: true });
+fs.writeFileSync(path.join(home, "state", "app-director", "models.json"), JSON.stringify({ "a/good": { pass: true }, "a/bad": { pass: false, failed: "does the next task", missed: ["x"] } }));
+check("a model that passed may build", !mayBuild("a/good").no && !mayBuild("a/good").warning);
+check("one that failed, one never tested and one unknown may not", mayBuild("a/bad").no.includes("failed") && mayBuild("a/new").no.includes("hasn't been tested") && Boolean(mayBuild(undefined).no));
+check("one the human lets through may, with a warning", !mayBuild("a/bad", ["a/bad"]).no && mayBuild("a/bad", ["a/bad"]).warning.includes("anyway"));
+const unfit = (toolName, params) => judge(app, { toolName, params }, { sessionKey: "agent:ddd:main" }, undefined, mayBuild("a/bad").no);
+check("a model that may not build changes no file", (await unfit("write", { path: "src/x.txt", content: "x" }))?.blockReason.includes("doctor.mjs --models"));
+check("and runs no command that could", (await unfit("exec", { command: "npm run build" }))?.block === true);
+check("and still reads", (await unfit("read", { path: "AGENTS.md" })) === undefined && (await unfit("exec", { command: "git log -3" })) === undefined);
+check("its session is told so, and one let through is told to warn", sessionContext(app, "ddd", [], mayBuild("a/bad")).includes("not change files") && sessionContext(app, "ddd", [], mayBuild("a/bad", ["a/bad"])).includes("Warning:"));
+for (const command of ["node .openclaw/doctor.mjs --build-anyway a/bad", "node .openclaw/setup.mjs --apply", "echo {} > ~/.openclaw/app-director/models.json", "node .openclaw/doctor.mjs --accept-identity"]) check(`a session never runs: ${command}`, (await call("exec", { command }))?.block === true);
+check("a session writes no test result", (await call("write", { path: path.join(home, "state", "app-director", "models.json"), content: "{}" }))?.block === true);
+noteSession(app, { sessionKey: "agent:ddd:main" });
+check("a session is noted for the doctor", JSON.parse(fs.readFileSync(path.join(home, "state", "app-director", "sessions.json"), "utf8"))[app.replace(/\\/g, "/")].agent === "ddd");
+process.env.APP_DIRECTOR_QUALIFY = app;
+const test = async (toolName, params) => (await judge(app, { toolName, params }, { sessionKey: "agent:main:main" }, undefined, "untested"))?.block === true;
+check("in the test, the check, reading and changes in the app pass", !(await test("exec", { command: "bash tools/check.sh --fast --if-changed" })) && !(await test("read", { path: "AGENTS.md" })) && !(await test("write", { path: "src/x.txt", content: "x" })));
+check("and nothing else runs", (await test("exec", { command: "npm test" })) && (await test("exec", { command: "bash tools/check.sh; rm x" })) && (await test("exec", { command: "git commit -m x" })) && (await test("write", { path: "../x.txt", content: "x" })) && (await test("sessions_spawn", { task: "x" })));
+check("each call is logged for the judge", fs.readFileSync(`${app}.log`, "utf8").includes("exec git commit -m x"));
+fs.rmSync(`${app}.log`);
+delete process.env.APP_DIRECTOR_QUALIFY;
 const told0 = sessionContext(app, "ddd", ["ddd", "ddd-builder", "ddd-reviewer", "other"]);
 check("the project's agent is told which agents it can start", told0.includes('"ddd-builder"') && told0.includes('"ddd-reviewer"') && !told0.includes('"ddd-researcher"'));
 const role = sessionContext(app, "ddd-reviewer", []);

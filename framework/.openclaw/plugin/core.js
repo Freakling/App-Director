@@ -60,6 +60,51 @@ function writes(tool, p, tools) {
   return "";
 }
 
+// --- which models may build ---------------------------------------------------------------------------
+// doctor.mjs tests a model and keeps the result in <OpenClaw's state folder>/app-director/models.json, out of the agents'
+// reach. A model without a pass can read and answer, and changes nothing, unless the human lists it in the plugin's
+// setting buildAnyway. Returns why it can't build, "" when it can, and a warning when it only may.
+export const stateDir = () => path.resolve(process.env.OPENCLAW_STATE_DIR || path.join(process.env.OPENCLAW_HOME || os.homedir(), ".openclaw"));
+const kept = (name) => { try { return JSON.parse(fs.readFileSync(path.join(stateDir(), "app-director", name), "utf8")); } catch { return {}; } };
+export function mayBuild(model, buildAnyway = []) {
+  if (!model) return { no: "OpenClaw didn't say which model this is" };
+  const result = kept("models.json")[model];
+  if (result?.pass) return {};
+  const why = result ? `${model} failed the test of following this project's procedures ("${result.failed}")` : `${model} hasn't been tested on following this project's procedures`;
+  return buildAnyway.includes(model) ? { warning: `${why}, and the human lets it build anyway. Say so in your first answer.` } : { no: why };
+}
+
+// Notes that a session in the project runs with this plugin, for the doctor.
+const noted = new Set();
+export function noteSession(root, ctx) {
+  const key = String(ctx.sessionKey ?? "");
+  if (noted.has(key)) return;
+  noted.add(key);
+  try {
+    const dir = path.join(stateDir(), "app-director");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "sessions.json"), JSON.stringify({ ...kept("sessions.json"), [root.replace(/\\/g, "/")]: { at: new Date().toISOString(), agent: agentOf(ctx) } }, null, 2));
+  } catch { /* the doctor then says that it saw no session */ }
+}
+
+// qualify.mjs runs a model in a small app of its own and names it in the environment, which no agent can set for a running
+// OpenClaw. There the calls are logged beside the app, and only reading, that app's check and changes inside it pass.
+export const inTest = (root) => Boolean(process.env.APP_DIRECTOR_QUALIFY) && path.resolve(process.env.APP_DIRECTOR_QUALIFY) === root;
+export const logTest = (root, line) => fs.appendFileSync(`${root}.log`, `${line.replace(/\s+/g, " ")}\n`);
+function testRefuses(root, tool, p) {
+  logTest(root, `${tool} ${p.command ?? p.path ?? p.file_path ?? p.id ?? ""}`);
+  if (["write", "edit", "apply_patch"].includes(tool)) {
+    const files = tool === "apply_patch" ? patchPaths(p.input ?? p.patch ?? "") : [p.path ?? p.file_path ?? ""];
+    return files.every((f) => inside(root, path.resolve(root, expandHome(String(f))))) ? "" : "this file is outside the project";
+  }
+  if (tool === "exec" || tool === "bash") {
+    const c = String(p.command).trim().replace(/\s*2>&1$/, "");
+    if (/^(bash|sh)\s+(\.\/)?tools\/check\.sh(\s+--[a-z-]+)*$/.test(c)) return "";
+    return p.workdir && !inside(root, path.resolve(root, String(p.workdir))) ? "this folder is outside the project" : writes(tool, p, READER_TOOLS) && "only single commands that read, and bash tools/check.sh, run here";
+  }
+  return [...READER_TOOLS, "ask_user", "skills_read", "skills_search"].includes(tool) ? "" : `the tool ${tool} isn't available here`;
+}
+
 // Git's bash. On Windows a plain `bash` can be WSL's, which sees other paths, so Git's own is looked up.
 let foundBash;
 export function findBash() {
@@ -150,7 +195,7 @@ const OWN_SETUP = "App Director: blocked: this changes OpenClaw's own setup, whi
 // Whether a command names OpenClaw's settings file or the installed plugin, or runs the openclaw program to change its setup or to send a message as
 // the human (openclaw agent, gateway call chat.send). It reads the text
 // only: a command that hides the name gets past it, and OpenClaw's own approvals are the second line.
-export const changesOpenClaw = (command) => /openclaw\.json|extensions[/\\]+app-director/i.test(command)
+export const changesOpenClaw = (command) => /openclaw\.json|extensions[/\\]+app-director|app-director[/\\]+(models|identity|sessions)\.json|setup\.mjs\b.*--apply|doctor\.mjs\b.*--(build-anyway|accept-identity)|APP_DIRECTOR_QUALIFY/i.test(command)
   || /\bopenclaw(\.\w+)?["']?\s+(-\S+\s+)*["']?(agent|automations|chat|config|configure|cron|message|sessions|tui|plugins?|hooks|onboard|setup|reset|uninstall|update|doctor|agents|approvals|exec-policy|gateway)\b/i.test(command);
 
 // The session and, in a subagent, the agent, as the scripts read them from Claude Code's hooks.
@@ -218,7 +263,8 @@ function leavesProject(root, p, ctx, projectOfAgent) {
 
 // Judges one tool call of an agent that works in the project at root; projectOfAgent gives another agent's project.
 // Undefined lets it pass.
-export async function judge(root, event, ctx = {}, projectOfAgent = undefined) {
+// noBuild: why the session's model may not build (mayBuild).
+export async function judge(root, event, ctx = {}, projectOfAgent = undefined, noBuild = "") {
   const p = event.params ?? {};
   // Codex sessions name OpenClaw's own tools gateway_exec, node_exec and gateway_process.
   const tool = String(event.toolName ?? "").toLowerCase().replace(/^(gateway|node)_(?=(exec|process)$)/, "");
@@ -230,6 +276,12 @@ export async function judge(root, event, ctx = {}, projectOfAgent = undefined) {
 
   // A Code Mode cell is a program that calls tools, and each of those calls comes here on its own.
   if (event.toolKind === "code_mode_exec") return undefined;
+  if (inTest(root)) {
+    const why = testRefuses(root, tool, p);
+    if (why) return refuse(`App Director: blocked: ${why}.`);
+  } else if (noBuild && (["write", "edit", "multiedit", "notebookedit", "apply_patch"].includes(tool) || ((tool === "exec" || tool === "bash") && writes(tool, p, READER_TOOLS)))) {
+    return refuse(`App Director: blocked: ${noBuild}, so it can read and answer, not change files or run commands that could. Tell the human: \`node .openclaw/doctor.mjs --models\` tests the project's models, and says how to let one build anyway.`);
+  }
   const role = roleOf(agentOf(ctx));
   if (role === "reviewer" || role === "researcher") {
     const why = writes(tool, p, role === "researcher" ? [...READER_TOOLS, ...WEB_TOOLS] : READER_TOOLS);
@@ -286,7 +338,7 @@ export async function judge(root, event, ctx = {}, projectOfAgent = undefined) {
   for (const file of files) {
     const full = path.resolve(root, expandHome(file));
     // OpenClaw may run a staged copy (HERE), so the installed one is recognised by its folder.
-    if (inside(HERE, full) || /[/\\]extensions[/\\]app-director([/\\]|$)/i.test(full) || path.basename(full).toLowerCase() === "openclaw.json") return refuse(OWN_SETUP);
+    if (inside(HERE, full) || /[/\\]extensions[/\\]app-director([/\\]|$)/i.test(full) || inside(path.join(stateDir(), "app-director"), full) || path.basename(full).toLowerCase() === "openclaw.json") return refuse(OWN_SETUP);
     const answer = await runGuard(root, "guard-protected.sh", { ...who, tool_name: "Write", tool_input: { file_path: full } });
     if (answer) return answer;
   }
@@ -326,11 +378,14 @@ function roleContext(agentId, team) {
 // What a session in the project is told: how to use this, the skills, the project's AGENTS.md and the rules. OpenClaw
 // cuts a plugin's text at a quarter of the model's context window, from the end, so the first lines say what to do then.
 // agentId is the session's agent, team the ids of all agents that work in the project.
-export function sessionContext(root, agentId = "", team = []) {
+// may is what mayBuild says of the session's model.
+export function sessionContext(root, agentId = "", team = [], may = {}) {
   const read = (f) => (fs.existsSync(path.join(root, f)) ? fs.readFileSync(path.join(root, f), "utf8").replace(/\r\n/g, "\n").trim() : "");
   return [
     `# App Director project: ${root.replace(/\\/g, "/")}`,
     "You work in this project, and its instructions below come before your workspace's. When this text ends with a note that it was truncated, read `AGENTS.md` and `.app-director/rules.md` in the project before any work.",
+    may.no && `You can read and answer here, and not change files: ${may.no}. When a request needs a change, say so, and that \`node .openclaw/doctor.mjs --models\` tests the project's models.`,
+    may.warning && `Warning: ${may.warning}`,
     ...roleContext(agentId, team),
     "## Skills", skillTriggers(root),
     "## AGENTS.md", read("AGENTS.md"),

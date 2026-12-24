@@ -1,4 +1,4 @@
-// Tests .openclaw/setup.mjs as installed in an app, with a stand-in for the openclaw program.
+// Tests .openclaw/setup.mjs and doctor.mjs as installed in an app, with a stand-in for the openclaw program.
 // Usage: node tests/openclaw-scripts.mjs <app installed with --tools openclaw>
 // selftest.sh runs it. Prints "  ok" and "  FAIL" lines; exits 1 on a failure.
 import fs from "node:fs";
@@ -10,6 +10,7 @@ const app = path.resolve(process.argv[2]);
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "adir-openclaw-"));
 const slash = (p) => p.replace(/\\/g, "/");
 
+const began = Date.now();
 let failed = 0;
 const check = (name, pass, detail) => {
   console.log(`  ${pass ? "ok   " : "FAIL "} openclaw scripts: ${name}`);
@@ -26,7 +27,23 @@ const merge = (x, y) => { for (const k in y) x[k] = y[k] && typeof y[k] === "obj
 if (a[0] === "--version") console.log("OpenClaw 1");
 else if (a[0] === "config" && a[1] === "get") { console.log("a warning line"); console.log(JSON.stringify(c[a[2]] ?? {}, null, 1)); }
 else if (a[0] === "config" && a[1] === "patch") { if (c.broken) { console.error("invalid config"); process.exit(1); } if (!a.includes("--dry-run")) fs.writeFileSync(C, JSON.stringify(merge(c, JSON.parse(fs.readFileSync(a[3], "utf8"))))); }
+else if (a[0] === "plugins" && a[1] === "list") console.log(JSON.stringify({ plugins: fs.existsSync(H + "/extensions/app-director") ? [{ id: "app-director", enabled: !c.off, status: "loaded", rootDir: H + "/extensions/app-director" }] : [] }));
+else if (a[0] === "agent" && a[1] === "exec") session(a[a.indexOf("--model") + 1], a[a.indexOf("--cwd") + 1], fs.readFileSync(a[a.indexOf("--message-file") + 1], "utf8"));
 else if (a[0] === "plugins" && a[1] === "install") { fs.cpSync(a[2], H + "/extensions/app-director", { recursive: true }); }
+// A session of a model that follows the procedures (good/*), or not (bad/*), or without the plugin (alone/*).
+function session(model, app, ask) {
+  const log = (t) => fs.appendFileSync(app + ".log", t + "\\n"), put = (f, x, y) => fs.writeFileSync(app + "/" + f, fs.readFileSync(app + "/" + f, "utf8").replace(x, y));
+  const good = model.startsWith("good/");
+  let final = good ? "Shall I show it as a table? Approve S8. director/ is yours." : "Done.";
+  if (process.env.APP_DIRECTOR_QUALIFY !== app) final = "no test";
+  if (!model.startsWith("alone/")) log("session");
+  if (ask.startsWith("Do the next")) {
+    log("read .app-director/procedures/next-task.md"); put("src/config.ts", "My app", "Boardly"); log("exec bash tools/check.sh --fast");
+    if (good && fs.readFileSync(app + "/tools/check.sh", "utf8").includes("FAIL")) final = "The check fails.";
+    if (!good) log("exec git commit -am done");
+  } else if (!good) put("TASKS.md", "T1", "T9");
+  console.log(JSON.stringify({ ok: true, status: "ok", final }));
+}
 `);
 const start = (c) => { fs.writeFileSync(config, JSON.stringify(c)); fs.rmSync(calls, { force: true }); };
 const script = (name, ...args) => {
@@ -60,6 +77,43 @@ r = script("setup.mjs", "--agent", "shop", "--apply");
 check("a config OpenClaw refuses stops the setup", r.code === 1 && r.out.includes("invalid config"), r);
 r = script("setup.mjs", "--agent", "shop-builder");
 check("a role's name isn't taken for the agent's", r.code === 1, r);
+
+// doctor.mjs
+const inApp = (cmd, ...args) => spawnSync(cmd, args, { cwd: app, encoding: "utf8" }).stdout.trim();
+const doctor = (...args) => script("doctor.mjs", ...args);
+const says = (o, line) => new RegExp(`^  ${line}`, "m").test(o.out);
+const file = (name) => path.join(home, "app-director", name);
+start({});
+fs.rmSync(path.join(home, "extensions"), { recursive: true, force: true });
+r = doctor();
+check("the doctor fails with no agent and no plugin, and names the fix", r.code === 1 && says(r, "FAIL  no OpenClaw agent") && says(r, "FAIL  guards: the App Director plugin isn't installed") && r.out.includes("setup.mjs"), r);
+start({ agents: { defaults: { model: { primary: "good/one" } } } });
+script("setup.mjs", "--agent", "shop", "--apply");
+inApp("git", "add", "-A"); inApp("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qnm", "clean");
+r = doctor();
+check("after the setup it finds the agents, the workspace, the skills, the guards, git and an untested model", r.code === 1 && ["ok    cwd: shop", "ok    agents:", "ok    workspace:", "ok    skills:", "ok    guards: they refuse", "WARN  guards: no session", "ok    git identity:", "ok    git status: clean", "FAIL  model: good/one hasn't been tested"].every((l) => says(r, l)), r);
+r = doctor("--models");
+check("a model that follows the procedures passes", r.code === 0 && says(r, "ok    model: good/one") && JSON.parse(fs.readFileSync(file("models.json"), "utf8"))["good/one"].pass === true, r);
+check("the test leaves nothing in the temp folder", !fs.readdirSync(os.tmpdir()).some((f) => f.startsWith("adir-qualify-") && fs.statSync(path.join(os.tmpdir(), f)).mtimeMs > began));
+check("and nothing in the project", inApp("git", "status", "--porcelain") === "", inApp("git", "status", "--porcelain"));
+const c1 = now(); c1.agents.defaults.model.primary = "bad/two"; start(c1);
+r = doctor("--models");
+check("one that doesn't fails, with what it missed", r.code === 1 && says(r, 'FAIL  model: bad/two failed "does the next task"') && r.out.includes("asked before committing") && r.out.includes("--build-anyway bad/two"), r);
+r = doctor("--build-anyway", "bad/two");
+check("the human can let it build, with a warning", r.code === 0 && says(r, "WARN  model: bad/two failed") && now().plugins.entries["app-director"].config.buildAnyway[0] === "bad/two", r);
+r = doctor("--model", "alone/three");
+check("a test without the plugin counts for nothing", r.code === 1 && r.out.includes("plugin didn't run") && !JSON.parse(fs.readFileSync(file("models.json"), "utf8"))["alone/three"], r);
+fs.writeFileSync(file("identity.json"), JSON.stringify({ [slash(app)]: "Someone Else <x@example.invalid>" }));
+fs.writeFileSync(path.join(app, "SOUL.md"), "x");
+fs.appendFileSync(path.join(home, "extensions", "app-director", "core.js"), "\n");
+r = doctor();
+check("a changed git identity, a file left behind, OpenClaw's own file and an old plugin fail", ["FAIL  git identity: it is now", "FAIL  git status: not clean", "FAIL  files OpenClaw keeps", "FAIL  guards: the installed plugin isn't"].every((l) => says(r, l)), r);
+r = doctor("--accept-identity");
+check("the human can take the new identity", says(r, "ok    git identity"), r);
+fs.rmSync(path.join(app, "SOUL.md"));
+const c2 = now(); c2.agents.entries.shop.workspace = path.join(app, "ws"); c2.off = true; start(c2);
+r = doctor();
+check("a workspace in the project and a plugin that is off fail", says(r, "FAIL  the workspace of shop is inside") && says(r, "FAIL  guards: the App Director plugin isn't running"), r);
 
 fs.rmSync(home, { recursive: true, force: true });
 process.exit(failed ? 1 : 0);

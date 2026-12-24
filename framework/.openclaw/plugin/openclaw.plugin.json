@@ -11,6 +11,13 @@
   },
   "configSchema": {
     "type": "object",
-    "additionalProperties": false
+    "additionalProperties": false,
+    "properties": {
+      "buildAnyway": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "Models (provider/model) that may build although they haven't passed the doctor's test."
+      }
+    }
   }
 }

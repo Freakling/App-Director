@@ -173,9 +173,9 @@ your-app/
 │  App Director's, OpenClaw adapter: updated on upgrade
 ├── .openclaw/setup.mjs         sets up the project's agents in OpenClaw: yours, the builder, the reviewer, the researcher
 ├── .agents/skills/             the same skills, copied from the Claude Code adapter by the installer
+├── .openclaw/doctor.mjs        checks the setup, and tests whether a model can follow the procedures
 └── .openclaw/plugin/           gives sessions in the project the rules, runs the same guards and records your typed
-│                               approval of a summary; you install it
-                                into OpenClaw: `node .openclaw/setup.mjs` prints the commands
+                                approval of a summary; setup.mjs installs it into OpenClaw
 ```
 An app gets the adapters you choose: `install.sh --tools claude` (the default), `openclaw`, `claude,openclaw`, or `none` for the core only.
 

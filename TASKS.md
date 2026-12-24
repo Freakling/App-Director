@@ -4,9 +4,16 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T65 · B10 · R1
+**Next IDs:** T66 · B10 · R1
 
 ## Queue
+
+### T65 · A doctor script verifies the OpenClaw setup and the model · done · M · agent
+- Depends on: T62, T63, T64
+- Touches: framework/.openclaw/doctor.mjs (new), framework/.openclaw/qualify.mjs (new), framework/.openclaw/plugin/core.js, framework/.openclaw/plugin/index.js, framework/.openclaw/plugin/openclaw.plugin.json, tests/openclaw-plugin.mjs, tests/openclaw-scripts.mjs, README.md, CHANGELOG.md
+- Done when: it reports the workspace outside the repo, `cwd`, skills found, guards active, git identity unchanged and a clean git status after a session, each with its fix (test) · it runs the qualification test, and a model that fails can't build unless the user has set the override, which warns (test)
+- Source: Director-Driven-Development T360
+- Brief: -
 
 ### T64 · Builder, reviewer and researcher as OpenClaw agents · done · M · agent
 - Depends on: T61
