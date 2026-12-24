@@ -1490,6 +1490,15 @@ expect_output "the upgrade reads the old version without the unreleased suffix" 
 expect_no_output "the # source line isn't read as a file" "no longer part of App Director" "$out"
 expect_no_output "the upgrade from an unreleased install closes without the snapshot line" "development snapshot" "$out"
 
+# --detect says which assistants it finds, and installs nothing.
+mkdir -p "$work/detect-app" "$work/detect-home/.openclaw" "$work/detect-bin"; git -C "$work/detect-app" init -q
+printf '#!/bin/sh\n' > "$work/detect-bin/claude"; chmod +x "$work/detect-bin/claude"
+out="$(HOME="$work/detect-home" CLAUDE_CONFIG_DIR= OPENCLAW_STATE_DIR= PATH="$work/detect-bin:/usr/bin:/bin" bash "$src/install.sh" --detect "$work/detect-app" 2>&1)"; expect_status "the installer detects assistants" 0 $? "$out"
+expect_output "it finds Claude Code by its program" "^claude: yes [(]claude is installed[)]$" "$out"
+expect_output "and OpenClaw by its folder" "^openclaw: yes [(].*/.openclaw exists[)]$" "$out"
+[ "$(ls -A "$work/detect-app")" = .git ] && ok "and installs nothing" || bad "and installs nothing" "$(ls -A "$work/detect-app")"
+out="$(HOME="$work" CLAUDE_CONFIG_DIR= OPENCLAW_STATE_DIR= PATH="/usr/bin:/bin" bash "$src/install.sh" --detect "$work/detect-app" 2>&1)"
+expect_output "it says when an assistant isn't there" "^openclaw: no$" "$out"
 # --tools picks the assistant adapters. OpenClaw's skills are copies of the Claude ones, made by the installer.
 tools_app="$work/tools-both"; new_repo "$tools_app"
 out="$(bash "$src/install.sh" --tools claude,openclaw "$tools_app" 2>&1)"; expect_status "installs for Claude Code and OpenClaw" 0 $? "$out"

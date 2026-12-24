@@ -14,4 +14,4 @@ Step 1: Find App Director (`$ADIR`), the folder that holds `ONBOARDING.md` and `
   ```
   `$ADIR` is the folder it prints. If the clone fails (no network, no git), tell the human and stop.
 
-Step 2: Read `$ADIR/ONBOARDING.md` and follow it for the project in the current working directory, with `$ADIR` set to that folder. When onboarding is done, delete a temporary clone.
+Step 2: Read `$ADIR/ONBOARDING.md` and follow it for the project in the current working directory, with `$ADIR` set to that folder. Onboarding asks which assistants work on the app (Claude Code, OpenClaw or both) and sets each up. When it is done, delete a temporary clone.

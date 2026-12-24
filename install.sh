@@ -2,11 +2,12 @@
 # App Director installer: installs the workflow into an app project, or upgrades it.
 #
 #   bash /path/to/App-Director/install.sh [--tools claude,openclaw|none] [--force] [project folder]
+#   bash /path/to/App-Director/install.sh --detect [project folder]
 #
 # The project folder defaults to the current one and must be the root of a git repository
 # (--force skips that check). --tools picks the assistant adapters: `claude` (the default), `openclaw`,
 # both with a comma between them, or `none` for the tool-neutral core only. An upgrade without it keeps
-# the choice of the earlier install.
+# the choice of the earlier install. --detect installs nothing: it says which assistants it finds here.
 #
 # - framework/ is framework-owned and is copied on every run. A file you changed locally stays as
 #   it is. If this version changes that file too, the new version is written next to it as
@@ -36,7 +37,7 @@ nl='
 '
 
 known_tools="claude openclaw"
-tools=""; force=0; target="."
+tools=""; force=0; target="."; detect=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --tools)
@@ -44,13 +45,27 @@ while [ "$#" -gt 0 ]; do
       tools="$2"; shift 2 ;;
     --tools=*) tools="${1#--tools=}"; shift ;;
     --force) force=1; shift ;;
-    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    --detect) detect=1; shift ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) target="$1"; shift ;;
   esac
 done
 
 src="$(cd "$(dirname "$0")" && pwd)"
 dest="$(cd "$target" && pwd)"
+if [ "$detect" -eq 1 ]; then
+  # One line per assistant: its name, yes or no, and what says so. Onboarding shows it to the human to confirm.
+  found() { # found <name> <program> <the user's folder for it> <paths in the project...>
+    _name="$1"; _program="$2"; _home="$3"; shift 3; _why=""
+    command -v "$_program" >/dev/null 2>&1 && _why="$_program is installed"
+    [ -d "$_home" ] && _why="${_why:+$_why, }$_home exists"
+    for _p in "$@"; do [ -e "$dest/$_p" ] && _why="${_why:+$_why, }the project has $_p"; done
+    if [ -n "$_why" ]; then echo "$_name: yes ($_why)"; else echo "$_name: no"; fi
+  }
+  found claude claude "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" .claude CLAUDE.md
+  found openclaw openclaw "${OPENCLAW_STATE_DIR:-$HOME/.openclaw}" .openclaw .agents/skills
+  exit 0
+fi
 if [ "$src" = "$dest" ]; then
   echo "install: give the app project's folder, not the App Director folder." >&2
   exit 1

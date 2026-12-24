@@ -4,9 +4,16 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T66 · B10 · R1
+**Next IDs:** T67 · B10 · R1
 
 ## Queue
+
+### T66 · One onboarding for Claude Code and OpenClaw · done · M · agent
+- Depends on: T65
+- Touches: ONBOARDING.md, README.md, SKILL.md, skills/app-director/SKILL.md, install.sh, selftest.sh, CHANGELOG.md
+- Done when: onboarding detects the assistants, confirms them, and for OpenClaw asks whether to print the config commands or apply them (check) · it ends with the doctor script passing (check)
+- Source: Director-Driven-Development T361
+- Brief: -
 
 ### T65 · A doctor script verifies the OpenClaw setup and the model · done · M · agent
 - Depends on: T62, T63, T64

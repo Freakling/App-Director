@@ -4,7 +4,7 @@
 
 **Make the app you designed, with AI doing the building and you staying the director.**
 
-A workflow for small apps (web, mobile and desktop), new or already in development. You decide what the app does, how it should feel and what gets built next. The AI builds, tests and keeps the records. Designed to work with any AI coding assistant that reads `AGENTS.md`. Built and tested on Claude Code; other assistants are untested. Everything lives in your app's own git repository.
+A workflow for small apps (web, mobile and desktop), new or already in development. You decide what the app does, how it should feel and what gets built next. The AI builds, tests and keeps the records. Designed to work with any AI coding assistant that reads `AGENTS.md`. Built and tested on Claude Code, and on OpenClaw on Windows; other assistants are untested. Everything lives in your app's own git repository.
 
 ## Part of Director-Driven Development
 
@@ -68,7 +68,7 @@ Either way, onboarding works out whether this is a new app, an existing app or a
 3. agrees with you who owns what;
 4. ends with one commit for you to approve.
 
-Afterwards, restart Claude Code so the new commands load. Each new clone later needs one command: `bash tools/setup-clone.sh`.
+With OpenClaw it also sets up the project's agents there, tests whether your model can follow the procedures, and ends when `node .openclaw/doctor.mjs` finds nothing to fix. Afterwards, restart Claude Code so the new commands load. Each new clone later needs one command: `bash tools/setup-clone.sh`.
 
 ### Upgrade
 
@@ -190,7 +190,7 @@ The full rules are in `.app-director/rules.md`, and the assistant reads them eve
 - **Logic lives in the logic layer, not the UI.** Screens display state and call services. They never fetch data directly or hold business logic. The check fails when they do.
 - **No secrets in source.** Credentials live in `.env` files (gitignored) and platform secrets. The check (gitleaks) fails when a credential is found in the working tree; the pre-commit hook also scans staged changes. A false positive can be allowlisted with a fingerprint in `.gitleaksignore` and a reason in `product/decisions.md`, with the human's approval.
 - **Done means the check passes,** and the work is committed only with your approval.
-- **Guarded git:** in Claude Code, force-push, `reset --hard`, `--no-verify` and other work-destroying commands are blocked by a hook.
+- **Guarded git:** in Claude Code and OpenClaw, force-push, `reset --hard`, `--no-verify` and other work-destroying commands are blocked by a hook.
 
 ### Context and token use
 

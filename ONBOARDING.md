@@ -15,7 +15,7 @@ The human makes every design and ownership decision; you gather, propose and wri
    - **upgrade:** `.app-director/manifest` exists.
    - **existing app:** source code and config files exist, without App Director.
    - **fresh start:** an empty folder, or a folder with only an init commit.
-5. **Assistant adapters.** For a first install, ask which assistants will work on the app: `claude` (Claude Code, the default), `openclaw`, both, or `none` for only other assistants; the core works through `AGENTS.md`. An upgrade keeps the earlier choice.
+5. **Assistant adapters.** Run `bash "$ADIR/install.sh" --detect .`, which says for Claude Code and OpenClaw whether it finds each on this machine and why; you count too, as the assistant you are. OpenClaw may run as another user of the machine, where the script can't see it. Tell the human what was found and let them confirm which assistants will work on the app: `claude`, `openclaw`, both, or `none` for only other assistants, which work through `AGENTS.md`. An upgrade keeps the earlier choice; offer an assistant it finds that isn't in it.
 6. **Upgrade mode:** tell the human the version being upgraded from and to, then summarise in one sentence each what the relevant changelog entries change. Then ask:
 
    > **Fast or full upgrade?**
@@ -27,13 +27,14 @@ The human makes every design and ownership decision; you gather, propose and wri
    2. If full, carry out steps 3-8 below.
    3. Run step 2 only if `bash tools/check.sh` exits 3 (a fast upgrade) or run it again now (a full upgrade).
    4. **Screens.** If the app has a web UI, ask for the address of its dev server on this machine and write it to `tools/ui_capture.cfg` › `[web] base_url` (and `start_command`, if capture should start it). With Node available, run `bash tools/ui_capture.sh --missing` (the Screens checks of `.app-director/procedures/align.md`) and tell the human which screens the catalog doesn't cover yet. It lists them; it never fails the upgrade. Offer to add the entries now or leave them for the next item that touches a screen. An upgrade keeps the app's own `AGENTS.md` and `tools/check.cfg`; the layout lint never runs in the check.
-   5. Summarise what changed. Go to step 9.
+   5. With `openclaw` among the assistants, do step 11 after the commit: an upgrade changes the plugin too.
+   6. Summarise what changed. Go to step 9.
 
    Fresh installs (fresh start, existing app) always run all steps.
 
 ## 2. Install the files
 
-Run `bash "$ADIR/install.sh" --tools <claude|openclaw|claude,openclaw|none> .` for a first install. For an upgrade, run `bash "$ADIR/install.sh" .` without `--tools`. Then read its report.
+Run `bash "$ADIR/install.sh" --tools <claude|openclaw|claude,openclaw|none> .` for a first install. For an upgrade, run `bash "$ADIR/install.sh" .` without `--tools`, or with it when the human adds an assistant. Then read its report.
 
 - **`CONFLICTS`** (`<file>.adir-new`) mean the project already had its own version of a framework file. Show the human the difference and ask which to keep, or help them merge. Delete each `.adir-new` file once it's resolved.
 - **"project files kept"** means the project already had that file. In that case, bring each one into the shape of `$ADIR/project/<same file>`:
@@ -206,3 +207,18 @@ If the flows aren't decided yet, leave the placeholders and add an agent item "F
    - align often, and reset when you have to: a drift reset ("run a design drift reset") is for when the same conflict keeps coming back, and only they start one;
    - with the Claude adapter: to restart Claude Code, because skills, hooks and permissions load at session start;
    - that every new clone needs `bash tools/setup-clone.sh`.
+8. With `openclaw` among the assistants, go on to step 11. Onboarding isn't done before the doctor passes.
+
+## 11. OpenClaw (only when it is one of the assistants)
+
+OpenClaw needs a plugin and four agents in its own config, outside the project: the agent the human talks to and the builder, reviewer and researcher it starts. That config belongs to the human. Everything here runs as the user OpenClaw runs as; when that is another user than yours, the human runs the commands there and tells you what they printed.
+
+1. **Name the agent.** Propose a short id, such as the app's name, and let the human choose. An agent that already works in this project keeps its id.
+2. **Print or apply.** Run `node .openclaw/setup.mjs --agent <id>`. It changes nothing: it prints the config change and the commands. Show both, say what they do (they install the App Director plugin, let it read the messages to these agents so that it sees a typed approval, and add or update these four agents only), and ask the human which they want:
+   - **Print:** they run the commands themselves.
+   - **Apply:** you run `node .openclaw/setup.mjs --agent <id> --apply`. Only after their answer.
+3. **Restart.** The human runs `openclaw gateway restart`: it stops what their other agents are doing, so never run it for them.
+4. **Models.** Ask which OpenClaw models build here. Each needs a context window of 64K tokens or more, set in the model's server and in OpenClaw's `contextWindow` for it: with 32K, the rules and the procedures alone fill it. Then write the Model sizing for OpenClaw block (`.app-director/procedures/refresh-model-sizing.md`). Commit it with the human's approval.
+5. **Test the models and the setup.** Run `node .openclaw/doctor.mjs --models`. It runs each model through five short scenarios, which takes a while with a local model and costs tokens with a paid one: say so first. A model that doesn't pass can read and answer, not build. The human can choose another, or let it build anyway with `node .openclaw/doctor.mjs --build-anyway <model>`, which they run themselves; say what the test found it misses.
+6. **First session.** Ask the human to send the agent a message, such as "What's next?", and run `node .openclaw/doctor.mjs` again. It now also sees that the guards were active in that session, that the git identity is unchanged and that the session left nothing behind.
+7. **Done** when the doctor ends with "All good". Fix what it names until it does, and tell the human about each `WARN`.
