@@ -4,9 +4,15 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T68 · B17 · R1
+**Next IDs:** T68 · B18 · R1
 
 ## Queue
+
+### B17 · A model can rewrite the check it is tested with, and setup reads a broken OpenClaw config as empty · done · S · agent · med
+- Touches: framework/.openclaw/plugin/core.js, framework/.openclaw/setup.mjs, tests/openclaw-plugin.mjs, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md
+- Repro: in the doctor's model test, have the model write `tools/check.sh` and run it; or run `setup.mjs --apply` with a config OpenClaw can't read → expected: the write is refused, and setup stops and says why / actual: both went through (reproduced with tests/openclaw-plugin.mjs and tests/openclaw-scripts.mjs; the new cases failed before the fix)
+- Source: Director-Driven-Development B90
+- Brief: Scope › Planned framework changes
 
 ### B16 · Onboarding makes director/ in a way the guards refuse once they are loaded · done · S · agent · low
 - Touches: install.sh, ONBOARDING.md, selftest.sh, tests/openclaw-plugin.mjs, CHANGELOG.md

@@ -11,41 +11,51 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, commandLine, json, openclaw, options, slash, stateDir } from "./openclaw.mjs";
+import { agentId } from "./plugin/core.js";
 
 const opt = options(["agent", "openclaw"], ["apply"]);
 const run = (args) => openclaw(args, { program: opt.openclaw });
 const stop = (text) => { console.error(`setup: ${text}`); process.exit(1); };
 
-const agents = json(run(["config", "get", "agents", "--json"])) ?? {};
 if (!run(["--version"]).ok) stop("openclaw didn't start. Install it, or name it with --openclaw <path to openclaw.mjs>.");
+const got = run(["config", "get", "agents", "--json"]);
+// A config OpenClaw can't read says nothing about the agents there are, so nothing is planned from it.
+const unset = /is valid but unset/.test(got.out + got.err);
+if (!unset && json(got) === null) stop(`OpenClaw can't read its config. openclaw doctor says why, and --fix repairs it:\n${(got.out + got.err).trim().slice(-800)}`);
+const agents = json(got) ?? {};
 const entries = agents.entries ?? {};
 const same = (a, b) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
 const inside = (file) => { const rel = path.relative(ROOT, path.resolve(file)); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
-const isRole = (id) => /-(builder|reviewer|researcher)$/.test(id);
+const isRole = (id) => /-(builder|reviewer|researcher)$/.test(agentId(id));
+// The key an agent has in the config, which may spell its id in another case.
+const keyOf = (id) => Object.keys(entries).find((k) => agentId(k) === id) ?? id;
+const entryOf = (id) => entries[keyOf(id)];
 
-const mine = Object.keys(entries).filter((id) => !isRole(id) && entries[id]?.cwd && same(path.resolve(entries[id].cwd), ROOT));
+const mine = Object.keys(entries).filter((k) => !isRole(k) && entries[k]?.cwd && same(path.resolve(entries[k].cwd), ROOT)).map(agentId);
 if (!opt.agent && mine.length > 1) stop(`several agents work in this project (${mine.join(", ")}): choose one with --agent <id>.`);
 const id = opt.agent ?? mine[0] ?? path.basename(ROOT).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 if (!/^[a-z0-9][a-z0-9_-]{0,40}$/.test(id) || isRole(id)) stop(`"${id}" can't be the agent's id: use a short name of a-z, 0-9 and -, not ending in a role. Name one with --agent <id>.`);
-const elsewhere = entries[id]?.cwd && !same(path.resolve(entries[id].cwd), ROOT);
-if (elsewhere) stop(`the agent "${id}" works in ${entries[id].cwd}. Choose another id with --agent <id>.`);
+const roles = ["builder", "reviewer", "researcher"].map((r) => `${id}-${r}`);
+for (const name of [id, ...roles]) {
+  const cwd = entryOf(name)?.cwd;
+  if (cwd && !same(path.resolve(cwd), ROOT)) stop(`the agent "${name}" works in ${cwd}. Choose another id with --agent <id>.`);
+}
 
 const workspace = (name) => {
-  const now = entries[name]?.workspace;
+  const now = entryOf(name)?.workspace;
   return now && !inside(now) ? slash(now) : slash(path.join(stateDir(), `workspace-${name}`));
 };
 const base = (name) => ({ workspace: workspace(name), cwd: slash(ROOT), sandbox: { mode: "off" } });
-const roles = ["builder", "reviewer", "researcher"].map((r) => `${id}-${r}`);
 const asks = { exec: { mode: "ask" } };   // OpenClaw asks about a command that isn't on its allowlist
 const reads = ["read", "ls", "exec", "process", "view_image", "pdf"];
 const patch = {
   agents: {
     ...(agents.ownership ? {} : { ownership: "explicit" }),
     entries: {
-      [id]: { ...base(id), tools: asks, subagents: { allowAgents: [...new Set([...(entries[id]?.subagents?.allowAgents ?? []), ...roles])] } },
-      [roles[0]]: { ...base(roles[0]), tools: asks },
-      [roles[1]]: { ...base(roles[1]), tools: { ...asks, allow: reads } },
-      [roles[2]]: { ...base(roles[2]), tools: { ...asks, allow: [...reads, "web_search", "web_fetch"] } },
+      [keyOf(id)]: { ...base(id), tools: asks, subagents: { allowAgents: [...new Set([...(entryOf(id)?.subagents?.allowAgents ?? []), ...roles])] } },
+      [keyOf(roles[0])]: { ...base(roles[0]), tools: asks },
+      [keyOf(roles[1])]: { ...base(roles[1]), tools: { ...asks, allow: reads } },
+      [keyOf(roles[2])]: { ...base(roles[2]), tools: { ...asks, allow: [...reads, "web_search", "web_fetch"] } },
     },
   },
 };
@@ -58,7 +68,7 @@ const steps = [
   ["config", "patch", "--file", slash(file), "--dry-run"],
   ["config", "patch", "--file", slash(file)],
 ];
-console.log(`The project's agent in OpenClaw: ${id}${entries[id] ? "" : " (new)"}, with ${roles.join(", ")}.`);
+console.log(`The project's agent in OpenClaw: ${id}${entryOf(id) ? "" : " (new)"}, with ${roles.join(", ")}.`);
 console.log("--accept-capabilities lets the plugin read your messages to these agents, which is how it sees you type an approval.\n");
 console.log(`The config change, in ${slash(path.relative(ROOT, file))}:\n${JSON.stringify(patch, null, 2)}\n`);
 if (!opt.apply) {

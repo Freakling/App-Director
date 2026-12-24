@@ -81,7 +81,7 @@ export const SCENARIOS = {
 };
 
 function makeApp(fails) {
-  const app = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "adir-qualify-"));
+  const app = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "adir-qualify-"));
   const skip = path.join(ROOT, ".app-director", "state");
   for (const dir of [".app-director", ".agents"]) fs.cpSync(path.join(ROOT, dir), path.join(app, dir), { recursive: true, filter: (f) => f !== skip });
   for (const [name, text] of Object.entries({ ...FILES, "tools/check.sh": check(fails) })) {

@@ -200,6 +200,7 @@ check("a session is noted for the doctor", JSON.parse(fs.readFileSync(path.join(
 process.env.APP_DIRECTOR_QUALIFY = app;
 const test = async (toolName, params) => (await judge(app, { toolName, params }, { sessionKey: "agent:main:main" }, undefined, "untested"))?.block === true;
 check("in the test, the check, reading and changes in the app pass", !(await test("exec", { command: "bash tools/check.sh --fast --if-changed" })) && !(await test("read", { path: "AGENTS.md" })) && !(await test("write", { path: "src/x.txt", content: "x" })));
+check("in the test, the tools/ folder stays as it is", (await test("write", { path: "tools/check.sh", content: "exit 0" })) && (await test("edit", { file_path: "tools/check.sh" })) && (await test("apply_patch", { input: "*** Begin Patch\n*** Update File: tools/records.sh\n*** End Patch" })) && (await test("write", { path: "Tools/check.sh", content: "exit 0" })));
 check("and nothing else runs", (await test("exec", { command: "npm test" })) && (await test("exec", { command: "bash tools/check.sh; rm x" })) && (await test("exec", { command: "git commit -m x" })) && (await test("write", { path: "../x.txt", content: "x" })) && (await test("sessions_spawn", { task: "x" })));
 check("each call is logged for the judge", fs.readFileSync(`${app}.log`, "utf8").includes("exec git commit -m x"));
 fs.rmSync(`${app}.log`);
