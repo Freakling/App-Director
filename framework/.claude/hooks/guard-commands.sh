@@ -18,7 +18,8 @@
 # removed; a heredoc body a shell runs too), only the subcommands an assistant runs pass (summary, check, trailer, status,
 # report, word, open, withdraw), and only written out literally (no $, backtick or glob in its words); a word that is a
 # path into .app-director/state/records is blocked; an approval is the human's own message (record-approval.sh records
-# it). git cherry-pick, revert, rebase and am are blocked where git is the command being run, since they make commits
+# it). A script path under tools/ with a $, a backtick, a glob or a brace in it is blocked where a shell runs it or it is
+# the command itself (tool_run, below), since it can name records.sh. git cherry-pick, revert, rebase and am are blocked where git is the command being run, since they make commits
 # without the pre-commit hook, so the record gate never sees them. Not read: those four run through xargs
 # (... | xargs git rebase) or after timeout with an option that takes a value (timeout -s KILL 60 git rebase). See
 # "Records: the approvals' state" and the rules after the bash script path.
@@ -355,6 +356,62 @@ walk_msg() {
   done
   return 0
 }
+
+# tool_run <segment>: blocks a segment that runs a script under tools/ whose path the guard can't read (a $, a backtick, a
+# substitution, a glob or a brace in it: tools/rec*.sh), as the command itself or as a shell's script (T334). The command is
+# found past NAME=value, the shell's keywords and the wrappers env, time, nohup, exec, command, builtin, setsid, sudo, doas,
+# timeout, nice, ionice, stdbuf and xargs with their options. With -n (and no +n) a shell only checks the syntax, so that passes.
+tool_run() {
+  local -a t; local i=0 m c val syn
+  read -ra t <<<"$1"
+  m=${#t[@]}
+  while ((i < m)); do
+    [[ ${t[i]#\`} =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] && { ((i++)); c=""; continue; }
+    lower "${t[i]#\`}"; c="${LC##*/}"; val=""
+    case $c in
+      if|then|else|elif|do|while|until|!|\{|\$|nohup|command|builtin|setsid) ((i++)); continue ;;
+      env) val=" -u --unset -c --chdir " ;;
+      time) val=" -f -o --format --output " ;;
+      exec) val=" -a " ;;
+      sudo|doas) val=" -u -g -p -c -h -r -t -d --user --group --prompt --host --chdir " ;;
+      timeout) val=" -s -k --signal --kill-after " ;;
+      nice) val=" -n --adjustment " ;;
+      ionice) val=" -c -n -p --class --classdata " ;;
+      stdbuf) val=" -i -o -e --input --output --error " ;;
+      xargs) val=" -n -i -p -l -d -a -e -s --max-args --max-procs --max-lines --delimiter --arg-file --max-chars " ;;
+      *) break ;;
+    esac
+    ((i++))
+    while ((i < m)) && [[ ${t[i]} == -* ]]; do
+      if [[ $c == xargs && ${t[i]} == -[ile] ]]; then ((i++)); continue; fi   # GNU's -i, -l and -e take no next word
+      lower "${t[i]}"; ((i++))
+      [[ $val == *" $LC "* ]] && ((i++))
+    done
+    [[ $c == timeout ]] && ((i++))   # the duration
+  done
+  ((i < m)) || return 0
+  tool_unread "${t[i]#\`}" && block "$MSG_TOOL"
+  case $c in
+    bash|sh|zsh|dash|ksh|bash.exe|sh.exe|source|.) ;;
+    *) return 0 ;;
+  esac
+  syn=0
+  for ((i++; i < m; i++)); do
+    case ${t[i]} in
+      -o|-O|+o|+O|--rcfile|--init-file) ((i++)); continue ;;
+      --*) continue ;;
+      -*n*) syn=1; continue ;;
+      +*n*) syn=0; continue ;;
+      -*|+*) continue ;;
+    esac
+    ((syn)) || { tool_unread "${t[i]}" && block "$MSG_TOOL"; }
+    return 0
+  done
+}
+tool_unread() { # a path under tools/ with something in it the shell replaces
+  [[ $1 =~ (^|/)[Tt][Oo][Oo][Ll][Ss]/ ]] && [[ $1 == *['$*?[{`']* || $1 == *$'\x1a'* ]]
+}
+MSG_TOOL="a variable, a glob or a brace in the path of a script under tools/ runs a script the guard can't name; write the script's path out"
 
 # subst_segment: the substitutions among one segment's words (w, n). A command name can't be one. In a git command's
 # words (bsk is its subcommand's index, bsub the subcommand) only a d or m value passes, and only when its text is a read.
@@ -1519,7 +1576,7 @@ ask_segment() {
 # guard-protected.sh keeps the file tools out of director/; these rules do the same for the commands that write, move or delete the
 # files they name, and for redirections. Reading there passes. Not read: a path in a variable, and what a script or an interpreter
 # does by itself.
-dir_root=""
+dir_root=""; dir_alt=""
 dir_abs() { # dir_abs <path>: DA, the path from the root, in the Git Bash form, with . and .. applied (lower case where case is ignored)
   local p="${1//\\//}" seg out="" IFS=/
   [[ $p =~ ^([A-Za-z]):(/.*)?$ ]] && p="/${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
@@ -1529,20 +1586,43 @@ dir_abs() { # dir_abs <path>: DA, the path from the root, in the Git Bash form, 
   set +f
   DA="$out"
 }
+# dir_roots: dir_root, the project's folder, and dir_alt, the same folder under its other name. Git Bash mounts some folders
+# under a second one (%TEMP% is /tmp), so $PWD and a path in a command can differ from $CLAUDE_PROJECT_DIR for the same
+# file. cd with the C:/ form lands on the mounted name, and pwd -W gives that form back; only a root that isn't a drive's
+# costs a process, and nothing is asked unless a command's path is judged.
+dir_roots() {
+  local r="${CLAUDE_PROJECT_DIR:-$PWD}" old="$PWD" w=""
+  dir_abs "$r"; dir_root="$DA"; dir_alt="$DA"
+  case "${OSTYPE:-}" in msys*|cygwin*) ;; *) return 0 ;; esac
+  r="${r//\\//}"
+  if [[ $r =~ ^([A-Za-z]):(/.*)?$ || $r =~ ^/([A-Za-z])(/.*)?$ ]]; then
+    w="${BASH_REMATCH[1]}:${BASH_REMATCH[2]:-/}"
+    cd -- "$w" 2>/dev/null && dir_abs "$PWD" && dir_alt="$DA"
+  else
+    cd -- "$r" 2>/dev/null && w="$(pwd -W 2>/dev/null)" && [[ -n $w ]] && dir_abs "$w" && dir_alt="$DA"
+  fi
+  cd -- "$old" 2>/dev/null
+  return 0
+}
 # dir_hit <path> [deep]: whether the path is director/ or in it, a glob that matches it included. With deep (a command that takes a
 # folder with all it holds), the project's folder and those above it count too.
 dir_hit() {
-  local p="${1//\\//}" first
+  local p="${1//\\//}"
   [[ -n $p && $p != -* && $p != *'$'* && $p != '~'* ]] || return 1
-  [[ -n $dir_root ]] || { dir_abs "${CLAUDE_PROJECT_DIR:-$PWD}"; dir_root="$DA"; }
+  [[ -n $dir_root ]] || dir_roots
   case $p in
     /*|[A-Za-z]:*) ;;
     *) if [[ -z $ask_dir ]]; then [[ $p =~ (^|/)director(/|$) ]]; return; fi
        case $ask_dir in /*|[A-Za-z]:*) p="$ask_dir/$p" ;; *) p="$PWD/$ask_dir/$p" ;; esac ;;
   esac
   dir_abs "$p"
-  if [[ $DA != "$dir_root"/* ]]; then [[ -n ${2:-} && ( $dir_root == "$DA" || $dir_root == "$DA"/* ) ]]; return; fi
-  first="${DA#"$dir_root"/}"
+  dir_in "$dir_root" "${2:-}" && return 0
+  [[ $dir_alt != "$dir_root" ]] && dir_in "$dir_alt" "${2:-}"
+}
+dir_in() { # dir_in <root> [deep]: dir_hit's answer for DA against one name of the project's folder
+  local first
+  if [[ $DA != "$1"/* ]]; then [[ -n $2 && ( $1 == "$DA" || $1 == "$DA"/* ) ]]; return; fi
+  first="${DA#"$1"/}"
   if [[ $first == */* ]]; then first="${first%%/*}"; elif [[ $first == *[*?[]* && -z ${2:-} ]]; then return 1; fi
   [[ director == $first ]]
 }
@@ -2288,6 +2368,10 @@ gh_pre=0; [[ ${real//[\"\'\\]/} =~ (^|[^[:alnum:]_.-])gh[[:space:]] ]] && gh_pre
 # T334: a command that names records.sh (quotes removed, in any case) is read for the records.sh rule below, whatever runs it
 # (./tools/records.sh approve has no bash in front).
 isrec=0; [[ $bare_g =~ [Rr][Ee][Cc][Oo][Rr][Dd][Ss]\.[Ss][Hh] ]] && isrec=1
+# So is one with a path under tools/ that holds a $, a backtick, a glob or a brace, which can name records.sh (tools/rec*.sh).
+# The braces are still in this text (detect), which bare_g has lost.
+tool_t="${detect//[\"\'\\]/}"
+istool=0; [[ $tool_t =~ (^|[^[:alnum:]_.-])[Tt][Oo][Oo][Ll][Ss]/[^[:space:]]*[*?$\[\{\`] ]] && { istool=1; isrec=1; }
 # B45: a variable as a command's name runs what it holds, so a command that has one is read too (cname_judge, mode 0). The text is
 # hst, the command without the bodies nothing runs (B50), and in PowerShell without the bodies of its here-strings (above), so a file
 # written from a heredoc or a here-string (a GDScript file of $Node.method() lines) costs no walk of every character.
@@ -2315,7 +2399,7 @@ if ((!isgit)) && [[ $real == *'$('* || ( $tool != PowerShell && ( $real == *'`'*
 fi
 
 # B49: a view of a substitution in a command that isn't git's (vhang) is read by the hang rules only; no rule below judges it.
-((${vhang[vi]:-0} == 0)) && ((isgit || isbash || gh_pre || cnv || isrec || isdir)) || continue
+((${vhang[vi]:-0} == 0)) && ((isgit || isbash || gh_pre || cnv || isrec || istool || isdir)) || continue
 
 seg='[^;&|]*'   # the destructive git rules are below the decoding of the command (B33)
 
@@ -2740,6 +2824,7 @@ for gs in "${gsegs[@]}"; do
     [[ $gb =~ \{[^{}[:space:]]*(,|\.\.)[^{}[:space:]]*\} ]] && block "a brace expansion in a git command can spell a flag past this check"
     [[ $gs =~ \$\{?IFS ]] && block "\$IFS in a git command can split a word into a flag past this check"
   fi
+  gs_braced="$gs"   # tool_run reads the braces, which the next line blanks
   gs="${gs//$brackets/ }"
   read -ra w <<<"$gs"
   n=${#w[@]}; k=0
@@ -2752,12 +2837,12 @@ for gs in "${gsegs[@]}"; do
       # B45: a variable in a script path under tools/ can hold .., which the rule below can't see (the allow rule matches the text too).
       [[ ${w[k]} =~ ^(\./)?tools/ && ${w[k]} == *'$'* ]] && block "$MSG_SHPATH"
       [[ ${w[k]} =~ ^(\./)?tools/ && ${w[k]} =~ $dotsre ]] && block "a bash script path with a .. segment can run a script outside the allowed ones"
-      # T334: a glob in a script path under tools/ (tools/rec*.sh) runs a script the guard can't name.
-      [[ ${w[k]} =~ ^(\./)?tools/ ]] && [[ ${w[k]} == *'*'* || ${w[k]} == *'?'* || ${w[k]} == *'['* ]] &&
-        block "a glob in a bash script path under tools/ runs a script the guard can't name; write the script's path out"
       break
     done
   fi
+  # A path under tools/ the guard can't read, behind a wrapper (timeout, nice, xargs) or as the command itself. After the
+  # rules above, so their messages stand for a plain bash command.
+  ((istool)) && tool_run "${gs_braced//[()]/ }"
   # T334: records.sh. An approval of a record summary is the human's own message, which the approval hook
   # (record-approval.sh) records. In a segment that has a word ending in records.sh (in any case), whatever runs it
   # (bash, sh, zsh, env, nice, timeout, xargs, ./), the word after it must be one of the subcommands an assistant runs:
@@ -2778,7 +2863,7 @@ for gs in "${gsegs[@]}"; do
       case $c in
         cat|head|tail|less|grep|egrep|fgrep|rg|git|diff|chmod|ls|wc|awk|cp) rdr=1 ;;
         sed) for ((j2 = k + 1; j2 < n; j2++)); do [[ ${w[j2]} == -n ]] && rdr=1; done ;;
-        bash|sh) [[ ${w[k+1]:-} == -n ]] && rdr=1 ;;
+        bash|sh) [[ ${w[k+1]:-} == -n && " ${w[*]} " != *" +"* ]] && rdr=1 ;;   # +n would turn -n off again
       esac
       if ((!rdr)); then
         for ((j2 = 0; j2 < n; j2++)); do
