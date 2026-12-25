@@ -8282,6 +8282,39 @@ ap_prompt sA 'ok'
 printf '%s\n' "$_ap_dec2" >> "$_ap/product/decisions.md"
 ap_watch sA Edit "" product/decisions.md
 { [ "$st" -eq 0 ] && [ -z "$out" ]; } && ok "a line an approval covers isn't reported" || bad "a line an approval covers isn't reported (exit $st)" "$out"
+# An approved summary written only in part (B109): the approval is in place and lines are missing, which is not the same
+# as having none. The commit is refused all the same.
+ap_fresh
+ap_register sA - "## product/decisions.md" "+ $_ap_dec2" "+ $_ap_dec3"
+ap_prompt sA 'ok'
+printf '%s\n' "$_ap_dec2" >> "$_ap/product/decisions.md"
+ap_watch sA Edit "" product/decisions.md
+expect_status "an approved summary written in part is reported" 2 "$st" "$out"
+expect_line "  saying the approval is in place" "the human's approval of summary S1 is in place" "$out"
+expect_line "  naming the line that is written" "^  product/decisions\.md: \+ - 2026-11-11 · members can pay by invoice" "${out%%still missing*}"
+expect_line "  and the approved line still missing" "^  product/decisions\.md: \+ - 2026-11-11 · invoices are due" "${out#*still missing}"
+expect_no_line "  and not that no approval covers it" "no approval of the human's covers|If you wrote these lines" "$out"
+ap_watch sA Bash
+{ [ "$st" -eq 0 ] && [ -z "$out" ]; } && ok "  and not again on the next call" || bad "  and not again on the next call (exit $st)" "$out"
+ap_watch sA Bash builder-1
+expect_line "  a subagent is told not to write the missing lines" "You are a subagent, and a subagent never writes records: don't write the missing lines" "$out"
+# A line no summary has, and a second copy of an approved one, are still reported as unapproved, beside the partial summary.
+printf '%s\n' "- 2026-11-11 · an extra line · the director's call" "$_ap_dec2" >> "$_ap/product/decisions.md"
+ap_watch sA Bash
+_ap_un="${out%%is in place*}"
+expect_line "with unapproved lines beside them, those are reported as before" "no approval of the human's covers them:" "$_ap_un"
+expect_line "  the extra line" "an extra line" "$_ap_un"
+expect_line "  and the second copy of an approved line" "members can pay by invoice" "$_ap_un"
+expect_line "  and what to do about them" "^If you wrote these lines, take them out again" "$out"
+expect_line "  and the partial summary too" "the human's approval of summary S1 is in place" "$out"
+expect_line "  with its missing line" "invoices are due" "${out#*still missing}"
+expect_no_line "  which isn't called unapproved" "invoices are due" "$_ap_un"
+out="$(cd "$_ap" && git add -A && git_q commit -qm "part of S1" 2>&1)"; expect_status "  and the commit is refused" 1 $? "$out"
+git -C "$_ap" reset -q
+git -C "$_ap" checkout -q -- product/decisions.md
+printf '%s\n' "$_ap_dec2" "$_ap_dec3" >> "$_ap/product/decisions.md"
+ap_watch sA Bash
+{ [ "$st" -eq 0 ] && [ -z "$out" ]; } && ok "with the whole summary written, nothing is reported" || bad "with the whole summary written, nothing is reported (exit $st)" "$out"
 
 # B18: a new record file is one git doesn't track yet, and the watch reports it as the gate will judge it.
 ap_fresh

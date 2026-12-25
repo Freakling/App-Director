@@ -20,6 +20,8 @@ Each entry lists what changed. **Upgrade steps** at the end of an entry cover bo
   - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
 - **Merging a pull request asks you first,** as a push to main does. That covers `gh pr merge`, automatic merging and the same through `gh api`. Looking at a pull request doesn't ask.
   - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
+- **When an approved summary is only partly written, the notice says so.** It says that the approval is in place and lists the approved lines that are still missing. Before, it said that no approval covered the lines, and the assistant could take them out again. Lines without an approval are reported as before.
+  - **Upgrade steps:** none.
 
 ## 1.18.0 (2026-12-25)
 

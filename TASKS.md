@@ -4,9 +4,15 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T71 · B33 · R1
+**Next IDs:** T71 · B34 · R1
 
 ## Queue
+
+### B33 · After an approval, the notice says no approval covers lines while they are being written · done · S · agent · low
+- Touches: framework/.claude/hooks/record-watch.sh, framework/tools/records.sh, selftest.sh, CHANGELOG.md, TASKS.md
+- Repro: approve a summary, then write only some of its lines → expected: the notice says the approval is in place and which approved lines are still missing / actual: it said that no approval of the human's covers them
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B109
 
 ### T70 · Merging a pull request asks first · done · S · agent
 - Touches: framework/.claude/hooks/guard-commands.sh, framework/.app-director/rules.md, README.md, selftest.sh, CHANGELOG.md, TASKS.md
