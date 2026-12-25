@@ -4,9 +4,15 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T71 · B35 · R1
+**Next IDs:** T71 · B36 · R1
 
 ## Queue
+
+### B35 · The prototype procedure doesn't say how to open a prototype's session in OpenClaw · done · S · agent · low
+- Touches: framework/.app-director/procedures/prototype.md, selftest.sh, CHANGELOG.md, TASKS.md
+- Repro: in OpenClaw, ask for `/prototype quick-add` and follow Start, step 4 → expected: the steps to talk to an agent in the new folder / actual: it named Claude Code only, and the plugin refuses a session started in another folder
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B95
 
 ### B34 · The doctor's model test runs without the programs setup saved · done · XS · agent · low
 - Touches: framework/.openclaw/doctor.mjs, framework/.openclaw/qualify.mjs, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md

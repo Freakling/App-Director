@@ -603,6 +603,14 @@ grep -qF '`/prototype {name}`' "$src/README.md" && grep -qF 'tools/prototype.sh'
 grep -qF '`/prototype`' "$src/ONBOARDING.md" || wired="$wired ONBOARDING.md"
 [ -z "$wired" ] && ok "prototypes: the procedure, the skill and tools/prototype.sh exist, and the rules, the item format, the design procedure, the settings, the hooks and the docs name them" \
   || bad "prototypes aren't wired into:$wired"
+# A prototype's session opens differently in OpenClaw, which starts none in another folder (B95): Start step 4 names both
+# tools, and the removal takes OpenClaw's agents with it.
+_ps4="$(sed -n '/^4\. \*\*Open its session/,/^## /p' "$_pp")"
+[[ $_ps4 == *'in Claude Code, open a new terminal there and run `claude`'* && $_ps4 == *'In OpenClaw'* \
+  && $_ps4 == *'node .openclaw/setup.mjs --agent proto-<name> --apply'* && $_ps4 == *'openclaw gateway restart'* ]] \
+  && grep -qF 'openclaw agents delete <id>' "$_pp" \
+  && ok "prototype.md says how a prototype's session opens in Claude Code and in OpenClaw, and how its agents go" \
+  || bad "prototype.md says how a prototype's session opens in Claude Code and in OpenClaw, and how its agents go" "$_ps4"
 
 # Nothing is written without the human's approval of a summary: rules.md has the bullet right after the
 # design-call bullet, design.md holds the answers in the conversation, has Summary and approval between

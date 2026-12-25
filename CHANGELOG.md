@@ -24,6 +24,8 @@ Each entry lists what changed. **Upgrade steps** at the end of an entry cover bo
   - **Upgrade steps:** none.
 - **OpenClaw's model test finds the same programs as your agents.** `node .openclaw/doctor.mjs --models` now uses the program folders that setup saved for the project's agents. Before, a model could fail only because your terminal didn't find Git's bash.
   - **Upgrade steps:** none.
+- **The prototype procedure covers OpenClaw.** It says how to give a prototype agents of its own, so that you can talk to one in the prototype's folder, and how to remove them when the prototype is removed.
+  - **Upgrade steps:** none.
 
 ## 1.18.0 (2026-12-25)
 
