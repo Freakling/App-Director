@@ -4,6 +4,8 @@ Each entry lists what changed. **Upgrade steps** at the end of an entry cover bo
 
 ## Unreleased
 
+- **The README says App Director is for apps of any size.** It called it a workflow for small apps.
+  - **Upgrade steps:** none.
 - **Seven more ways past the approval gate for records are closed.**
   - **A record file removed and added back is judged.** The brief, the decisions and `TASKS.md` are now treated as the user stories and `tools/check.cfg` are: once the gate is in the history, a record file the last commit doesn't have is judged against an empty one, also at a path `[records]` was moved to. Proposed items, unconfirmed stories, comments and default settings pass. The install commit, and an upgrade from a version without the gate, still add their record files freely. The record watch and `records.sh check --worktree` see such a file before it is staged.
   - **A merge git completes by itself is judged.** Git runs only the `commit-msg` hook there, so that hook judges the merge. What the other branch had approved passes; text it could change freely, such as the outcome of an item still proposed there, needs an approval where it lands in an item this branch approved. The merge stays open until the lines are approved or you run `git merge --abort`.

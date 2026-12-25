@@ -4,9 +4,16 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T68 · B23 · R1
+**Next IDs:** T69 · B23 · R1
 
 ## Queue
+
+### T68 · The README says App Director is for apps of any size · done · XS · agent
+- Touches: README.md, CLAUDE.md, CHANGELOG.md
+- Done when: neither calls it a workflow for small apps (check) · the selftest passes (check)
+- Source: the director, in Director-Driven-Development
+- Brief: none
+- Stories: none
 
 ### B22 · A cd inside parentheses moves the commands after them in the command guard · done · S · agent · med
 - Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
