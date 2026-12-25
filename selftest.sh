@@ -5854,6 +5854,43 @@ for c in '(cd src && ls); rm director/notes.md' '(cd director && (cd art; ls); r
 for c in '(cd director && ls); rm src/a' '(cd director && ls) && (cd src && rm a)' '(cd director; cat notes.md); touch src/b' $'bash <<\'E\'\n(cd director; ls)\nrm src/a\nE' \
   $'(cd director && bash <<\'E\'\ncat notes.md\nE\n); rm src/a' '(cd director; case x in a) ls;; esac); rm src/a' 'x=$(cd director && ls); rm src/a'; do asks_case pass "$dir" "$c"; done
 wait
+# B101: what an echo, a printf or a here-string prints into a shell is judged as its script (what a file or a program prints is not read,
+# as bash x.sh isn't); a cd in a function or a case moves what comes after it there, and a wrapper's option may take a value.
+for c in $'echo \'git push --force\' | bash' $'printf \'git push --force\\n\' | sh' $'printf \'%s\\n\' \'cd director\' \'rm notes.md\' | bash -s' $'printf \'git push %s\' --force | bash -' \
+  $'printf \'\\x67it push --force\' | bash' $'echo -e \'cd director\\nrm notes.md\' | bash' $'printf \'ls src && git push --force\\n\' | bash' $'cd director && echo \'rm notes.md\' | bash' \
+  $'echo \'git push --force\' | tee x | sudo -u me bash -s -- a' $'{ echo \'cd director\'; echo \'rm notes.md\'; } | bash' $'(echo \'git push --force\') | bash' \
+  $'for i in 1; do echo \'git push --force\'; done | bash' $'{\necho \'git push --force\'\n} | bash' $'echo \'git push --force\' |\nbash' $'echo \'git push --force\' | (cd src && bash)' \
+  $'echo \'git push --force\' | while read x; do bash; done' $'echo \'git push --force\' | "ba"sh' $'echo \'git push --force\' 2>/dev/null | /bin/bash -euo pipefail' \
+  $'echo "bash -c \'git push --force\'" | bash' $'bash -c "echo \'git push --force\' | bash"' $'bash <<\'E\'\necho \'git push --force\' | bash\nE' $'echo "$X" | bash' \
+  $'cat <<< \'git push --force\' | bash' $'echo \'git push --force\' | source /dev/stdin' $'echo \'git push --force\' | ssh host bash' \
+  $'{ cat <<\'E\'\nbash -c \'git push --force\'\nE\necho done; } | bash' $'x=$(echo \'git push --force\' | bash)'; do asks_case 'exit 2' "$dir" "$c"; done
+for c in $'bash tools/check.sh | tail -3' $'cat x | grep y' $'echo hi | bash tools/x.sh' $'echo \'git push --force\' | bash tools/x.sh' $'git log | sh -c \'cat\'' $'echo \'git status\' | bash' \
+  $'cat x.sh | bash' $'bash x.sh' $'echo \'git push --force\' | grep bash' $'echo "$x" | sort; bash tools/check.sh' $'git commit -m "echo \'git push --force\' | bash is refused"' \
+  $'git commit -F - <<\'E\'\necho \'git push --force\' | bash\nE' $'{ echo \'git push --force is refused\' > n.txt; echo ls; } | bash' $'echo \'git push --force\'; echo ls | bash' \
+  $'(echo \'git push --force\'); (echo ls) | bash' $'echo "$PATH" | tr \':\' \'\\n\' | while read d; do ls "$d"/bash; done' $'echo "$x" | { read a; bash tools/x.sh "$a"; }' \
+  $'echo "$x" | xargs -I {} bash tools/x.sh {}'; do asks_case pass "$dir" "$c"; done
+wait
+for c in $'f() { cd director; rm notes.md; }; f' $'f () { cd director && rm notes.md; }; f' $'function f { cd director; rm notes.md; }; f' $'f()\n{\n  cd director\n  rm notes.md\n}\nf' \
+  $'f() (cd director; rm notes.md); f' $'f() { git rebase main; }; f' $'f() { cd director; }; f; rm notes.md' $'f() { cd director; }; f; bash -c \'rm notes.md\'' \
+  $'bash -c \'f() { cd director; rm notes.md; }; f\'' $'f() { cd src; }; cd director; rm notes.md' $'case x in x) cd director; rm notes.md;; esac' \
+  $'case x in (x) cd director; rm notes.md;; esac' $'case $x in\n  a|b) cd director; rm notes.md ;;\nesac' $'case "$x" in "a b") cd director && rm notes.md;; esac' \
+  $'case x in x) git rebase main;; esac' $'case x in x) cd director;; *) cd src;; esac; rm notes.md' $'case x in x) (rm director/notes.md);; esac' \
+  $'case x in x) (cd src; ls); rm director/notes.md;; esac' $'case x in a) case y in y) ls;; esac;; b) cd director; rm notes.md;; esac' \
+  $'f() { case $1 in a) cd director; rm notes.md;; esac; }; f a' $'(cd director\ncase x in\na) ls;;\nesac\nbash -c \'rm notes.md\')' $'cd director; case x in a) cd ..;; esac; rm notes.md' \
+  $'sudo -u x git rebase main' $'sudo -nu x git rebase main' $'sudo --user x git rebase main' $'sudo -H git rebase main' $'sudo -u x -g y rm director/notes.md' $'env -u FOO git rebase main' \
+  $'exec -a x git rebase main' $'xargs -I % git rebase %' $'xargs -I {} git rebase main' $'env -C director -u X rm notes.md' $'sudo -H bash tools/$x.sh'; do asks_case 'exit 2' "$dir" "$c"; done
+for c in $'f() { cd director; ls; }; rm src/a' $'f() { cd director && ls; }; f; cat notes.md' $'f() { (cd director; ls); }; f; rm src/a' $'f() { cd director; ls; cd ..; }; f; rm src/a' \
+  $'f() { cd director; ls; }; bash -c \'rm src/a\'' $'case x in x) cd director; ls;; y) rm src/a;; esac' $'case x in a) cd director; ls;; b) bash -c \'rm src/a\';; esac' \
+  $'case x in a) (cd director; ls); rm src/a;; esac' $'case $1 in -h|--help) echo hi;; *) rm src/a;; esac' $'case $x in\n  (a) ls;;\n  (b) rm src/a;;\nesac; rm src/b' \
+  $'git commit -m \'fix: f() { cd director; rm notes.md; }; f\'' $'git commit -F - <<\'E\'\nfix: case x in x) cd director; rm notes.md;; esac\nE' $'sudo -u x git status' $'sudo -u git ls' \
+  $'sudo -u x echo git rebase main' $'env -u FOO bash tools/check.sh'; do asks_case pass "$dir" "$c"; done
+asks_case ask "$dir" "echo 'git push origin main' | bash"; asks_case ask "$dir" 'case x in x) git push origin main;; esac'
+# In PowerShell parentheses are no subshell, so a cd in them lasts.
+for c in $'(cd director); Remove-Item notes.md' $'$(cd director); ri notes.md' $'$null = @(cd ./director); ri notes.md' $'(Set-Location -Path director); ri notes.md' \
+  $'(cd director); pwsh -c \'ri notes.md\'' $'\'git push --force\' | bash' $'Write-Output \'git push --force\' | pwsh -Command -' $'@\'\ngit push --force\n\'@ | bash'; do asks_case 'exit 2' "$dir" "$c" PowerShell; done
+for c in $'(cd src); Remove-Item a' $'(cd director); Get-Content notes.md' $'(cd director); (cd ..); ri src/a' $'(Get-ChildItem director).Count; ri src/a' $'Write-Output \'(cd director)\'; ri src/a' \
+  $'\'ls\' | bash' $'Write-Output \'git push --force\' | Select-String bash'; do asks_case pass "$dir" "$c" PowerShell; done
+wait
 # A deploy to production asks (release.md: vercel --prod, netlify deploy --prod, a push to gh-pages); a preview doesn't.
 for c in 'npx vercel --prod' 'vercel deploy --prod' 'npx -y vercel@latest --prod' 'vercel --target=production' 'pnpm dlx vercel --prod' 'timeout 240 npx vercel --prod' 'npm run build && npx netlify deploy --prod --dir=dist' \
   'npx netlify-cli deploy -p' 'bash -c "npx vercel --prod"' 'git push origin gh-pages' 'git push origin HEAD:gh-pages' 'git push origin topic:refs/heads/gh-pages' 'git subtree push --prefix dist origin gh-pages'; do asks_case ask "$dir" "$c"; done

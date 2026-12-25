@@ -4,9 +4,15 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T70 · B25 · R1
+**Next IDs:** T70 · B26 · R1
 
 ## Queue
+
+### B25 · A command piped into a shell, and a cd in a function or a case, get past the command guard · done · M · agent · med
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, tests/openclaw-plugin.mjs, CHANGELOG.md
+- Repro: give the command guard `echo 'git push --force' | bash`, `f() { cd director; rm notes.md; }; f`, `case x in x) cd director; rm notes.md;; esac`, `sudo -u x git rebase main`, or the PowerShell command `(cd director); Remove-Item notes.md` → expected: refused / actual: they passed
+- Source: Director-Driven-Development B101
+- Brief: Scope › Planned framework changes
 
 ### T69 · In OpenClaw: a workspace for temporary files, no memory, and programs the agents can find · done · L · agent · high
 - Touches: framework/.openclaw/setup.mjs, doctor.mjs, openclaw.mjs, programs.mjs, plugin/core.js and plugin/index.js, ONBOARDING.md, README.md, PRIVACY.md, tests/openclaw-plugin.mjs, tests/openclaw-scripts.mjs, CHANGELOG.md

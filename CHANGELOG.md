@@ -4,6 +4,12 @@ Each entry lists what changed. **Upgrade steps** at the end of an entry cover bo
 
 ## Unreleased
 
+- **A command piped into a shell, or run in a function or a `case`, no longer gets past the command guard.**
+  - **Text piped into a shell is judged as a script.** `echo 'git push --force' | bash` is refused, as `bash -c 'git push --force'` is, also with `printf`, a here-string, `sh`, `bash -s`, a group or a loop. Text with a variable in it, as in `echo "$x" | bash`, is refused, since the guard can't read what runs. What a file, a download or a program prints into a shell isn't read, as the file in `bash x.sh` isn't, and input for a script (`echo hi | bash tools/x.sh`) is data.
+  - **A `cd` in a function or a `case` counts for the commands after it there.** `f() { cd director; rm notes.md; }; f` and `case x in x) cd director; rm notes.md;; esac` are refused. Commands after the function, or in another branch, are judged from their own folder.
+  - **A wrapper's option with a value hides no command,** as in `sudo -u x git rebase main`.
+  - **In PowerShell, a `cd` in parentheses lasts.** `(cd director); Remove-Item notes.md` is refused.
+  - **Upgrade steps:** none in Claude Code. With OpenClaw, install the plugin again, since it holds copies of the guard scripts: run the `openclaw plugins install` command that `node .openclaw/setup.mjs` prints, then `openclaw gateway restart`.
 - **In OpenClaw, the project's agents keep their temporary files out of your app, keep no memory outside it, and find the programs they need.** OpenClaw gives each agent a workspace, a folder of its own outside the project.
   - **The workspace is for temporary files only.** The agents are told so, with its path, and that everything of the app goes in the project and nothing about it is remembered elsewhere. The reviewer and the researcher write no files. `setup.mjs` puts four short files in each workspace, so that OpenClaw makes none of its own and starts no first-run task there, and keeps a file that is already there.
   - **OpenClaw's own instruction files and memory search are off for these agents.** Your other agents stay as they are.

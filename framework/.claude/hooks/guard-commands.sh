@@ -20,8 +20,7 @@
 # path into .app-director/state/records is blocked; an approval is the human's own message (record-approval.sh records
 # it). A script path under tools/ with a $, a backtick, a glob or a brace in it is blocked where a shell runs it or it is
 # the command itself (tool_run, below), since it can name records.sh. git cherry-pick, revert, rebase and am are blocked where
-# git is the command being run, since they make commits without the pre-commit hook, so the record gate never sees them. Not
-# read: those four after a wrapper's option whose value is another word than a signal or a buffer mode (sudo -u me git rebase).
+# git is the command being run, since they make commits without the pre-commit hook, so the record gate never sees them.
 # See "Records: the approvals' state" and the rules after the bash script path.
 #
 # Asks the human, instead of blocking, before a push to main or gh-pages, a tag, a GitHub release, a change of git's settings
@@ -438,35 +437,51 @@ walk_msg() {
   return 0
 }
 
+# opt_val <wrapper> <option> <next word>: 0 when that option of a command that runs another one (sudo, env, timeout and the like) takes
+# the next word as its value, as in sudo -u me git (B101). In a cluster (-nu me) the last letter takes it. The text of a {} may be gone
+# from the words, so xargs -I takes only a sign or one letter (%).
+opt_val() {
+  local s="" l="" ncm=0 r=1
+  case $1 in
+    env) s=uC; l='unset|chdir' ;;
+    time) s=fo; l='format|output' ;;
+    exec) s=a ;;
+    sudo) s=ugpChrtTDRU; l='user|group|prompt|close-from|host|role|type|command-timeout|chdir|chroot|other-user' ;;
+    doas) s=uC ;;
+    timeout) s=sk; l='signal|kill-after' ;;
+    nice) s=n; l=adjustment ;;
+    ionice) s=cnp; l='class|classdata|pid' ;;
+    stdbuf) s=ioe; l='input|output|error' ;;
+    xargs) s=nPLdaEsI; l='max-args|max-procs|delimiter|arg-file|max-chars' ;;
+    *) return 1 ;;
+  esac
+  shopt -q nocasematch && { ncm=1; shopt -u nocasematch; }   # sudo -H takes no value, and sudo -h does
+  if [[ $2 == --* ]]; then [[ -n $l && $2 =~ ^--($l)$ ]] && r=0
+  elif [[ $2 =~ ^-[^-$s]*[$s]$ ]] && [[ $1$2 != xargs*I || $3 =~ ^([^a-z]+|[a-z])$ ]]; then r=0; fi
+  ((ncm)) && shopt -s nocasematch
+  return $r
+}
+
 # tool_run <segment>: blocks a segment that runs a script under tools/ whose path the guard can't read (a $, a backtick, a
 # substitution, a glob or a brace in it: tools/rec*.sh), as the command itself or as a shell's script (T334). The command is
 # found past NAME=value, the shell's keywords and the wrappers env, time, nohup, exec, command, builtin, setsid, sudo, doas,
 # timeout, nice, ionice, stdbuf and xargs with their options. With -n (and no +n) a shell only checks the syntax, so that passes.
 tool_run() {
-  local -a t; local i=0 m c val syn
+  local -a t; local i=0 m c o syn
   read -ra t <<<"$1"
   m=${#t[@]}
   while ((i < m)); do
     [[ ${t[i]#\`} =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] && { ((i++)); c=""; continue; }
-    lower "${t[i]#\`}"; c="${LC##*/}"; val=""
+    lower "${t[i]#\`}"; c="${LC##*/}"
     case $c in
       if|then|else|elif|do|while|until|!|\{|\$|nohup|command|builtin|setsid) ((i++)); continue ;;
-      env) val=" -u --unset -c --chdir " ;;
-      time) val=" -f -o --format --output " ;;
-      exec) val=" -a " ;;
-      sudo|doas) val=" -u -g -p -c -h -r -t -d --user --group --prompt --host --chdir " ;;
-      timeout) val=" -s -k --signal --kill-after " ;;
-      nice) val=" -n --adjustment " ;;
-      ionice) val=" -c -n -p --class --classdata " ;;
-      stdbuf) val=" -i -o -e --input --output --error " ;;
-      xargs) val=" -n -i -p -l -d -a -e -s --max-args --max-procs --max-lines --delimiter --arg-file --max-chars " ;;
+      env|time|exec|sudo|doas|timeout|nice|ionice|stdbuf|xargs) ;;
       *) break ;;
     esac
     ((i++))
     while ((i < m)) && [[ ${t[i]} == -* ]]; do
-      if [[ $c == xargs && ${t[i]} == -[ile] ]]; then ((i++)); continue; fi   # GNU's -i, -l and -e take no next word
-      lower "${t[i]}"; ((i++))
-      [[ $val == *" $LC "* ]] && ((i++))
+      o="${t[i]}"; ((i++))
+      if opt_val "$c" "$o" "${t[i]:-}" || [[ $c == xargs && $o == -I ]]; then ((i++)); fi   # the braces are still in this text
     done
     [[ $c == timeout ]] && ((i++))   # the duration
   done
@@ -1008,6 +1023,101 @@ cfg_segment() {
   done
 }
 
+# --- Groups (B101) -------------------------------------------------------------------------------
+# A cd in a function, a case or parentheses moves other commands than the ones after it. wrap_read and the loop over the segments
+# both read them with these, one after the other: gdir is the folder, and gk the groups that are open, ( { case do if, or "f <name>" for
+# a function's body. gd is the folder a group started in, and ge the one a case leaves. wrap_read also keeps where the group's
+# output starts in wlast (go) and what it gets on its stdin (gi). A function's cd moves nothing until the function is called: fn_n and
+# fn_d hold the name and where its body goes. The branches of a case each start where the case did.
+grp_new() { gk=(); gd=(); ge=(); go=(); gi=(); fn_n=(); fn_d=(); gfn=""; }
+grp_top() { [[ ${#gk[@]} -gt 0 && ${gk[${#gk[@]}-1]} == "$1" ]]; }
+grp_open() { local n=${#gk[@]}; gk[n]="$1"; gd[n]="$gdir"; ge[n]="$gdir"; go[n]=${#wlast}; gi[n]="$win"; }
+# grp_close <kind>: closes the last group of that kind, and those in it. gat is where its output starts. 1 when none is open.
+grp_close() {
+  local n=$((${#gk[@]} - 1)) k="" j
+  for (( ; n >= 0; n--)); do
+    k="${gk[n]}"
+    case "$1:$k" in
+      "$1:$1" | '{:f '*) break ;;
+      '(:case' | '{:(' | '{:case') return 1 ;;   # a pattern's bracket, or text
+    esac
+  done
+  ((n >= 0)) || return 1
+  gat=${go[n]}
+  case $k in
+    '(') gdir="${gd[n]}" ;;
+    'f '*)
+      if [[ $gdir != "${gd[n]}" ]]; then fn_n+=("${k#f }"); fn_d+=("${gdir#"${gd[n]}"/}"); fi
+      gdir="${gd[n]}" ;;
+    case) grp_alt; gdir="${ge[n]}"; ! grp_kept "${gd[n]}" || gdir="${gd[n]}" ;;
+  esac
+  for ((j = ${#gk[@]} - 1; j >= n; j--)); do unset "gk[j]" "gd[j]" "ge[j]" "go[j]" "gi[j]"; done
+  return 0
+}
+# grp_alt: a branch of the case on top ends. The case leaves the folder a branch went to, one of the human's before another.
+grp_alt() {
+  local n=$((${#gk[@]} - 1))
+  while ((n >= 0)) && [[ ${gk[n]} != case ]]; do n=$((n - 1)); done
+  ((n >= 0)) || return 0
+  [[ $gdir == "${gd[n]}" ]] || grp_kept "${ge[n]}" || ge[n]="$gdir"
+  gdir="${gd[n]}"
+}
+grp_kept() { # grp_kept <folder>: whether it is in director/, .git or .app-director
+  local d="$1"
+  case $d in /* | [A-Za-z]:*) ;; *) d="$PWD/$d" ;; esac
+  dir_abs "$d"; lower "$DA"
+  [[ $LC =~ /(director|\.git|\.app-director)(/|$) ]]
+}
+grp_call() { # grp_call <command>: a function that was read before moves the folder as its body does
+  local n
+  for ((n = ${#fn_n[@]} - 1; n >= 0; n--)); do
+    if [[ ${fn_n[n]} == "$1" ]]; then ask_cd "${fn_d[n]}" "$gdir"; gdir="$ask_to"; return 0; fi
+  done
+}
+# grp_seg: takes the words that open or close a group from the start of a segment (gs): a function's name, {, }, (, case x in, a
+# pattern and its ), esac, and the keywords before one. A pattern with a ( before it needs a command after it, or it is a subshell.
+grp_pat_re='^[[:space:]]*(in[[:space:]]+)?(\(?)([^[:space:]()]|[[:space:]]Q[[:space:]])+[[:space:]]*\)(.*)$'
+grp_case_re='^case[[:space:]]+(\$\{[^}]*\}|[^[:space:]])+([[:space:]]+in([[:space:]].*)?|[[:space:]]*)$'
+grp_fn_re='^(function[[:space:]]+)?([^[:space:]()=$]+)[[:space:]]*\([[:space:]]*\)(.*)$'
+grp_seg() {
+  local t r
+  while :; do
+    if grp_top case && ! [[ $gs =~ ^[[:space:]]*esac[[:space:]\)] ]] && [[ $gs =~ $grp_pat_re ]]; then
+      r="${BASH_REMATCH[4]}"
+      if [[ -z ${BASH_REMATCH[2]} || $r =~ ^[[:space:]]*[^[:space:]\<\>\)0-9] ]]; then grp_alt; gs=" $r"; continue; fi
+    fi
+    t="${gs#"${gs%%[![:space:]]*}"}"; r=""
+    case $t in
+      '') return 0 ;;
+      '('*) gfn=""; grp_open '('; r="${t#?}" ;;
+      '{' | '{'[[:space:]]*) if [[ -n $gfn ]]; then grp_open "f $gfn"; else grp_open '{'; fi; gfn=""; r="${t#?}" ;;
+      '}' | '}'[[:space:]\)]*) grp_close '{'; r="${t#?}" ;;
+      (esac | esac[[:space:]\)]*) grp_close case; r="${t#esac}" ;;
+      then[[:space:]]* | else[[:space:]]* | elif[[:space:]]* | do[[:space:]]* | if[[:space:]]* | while[[:space:]]* | until[[:space:]]* | '!'[[:space:]]*) r="${t#*[[:space:]]}" ;;
+      case[[:space:]]*) [[ $t =~ $grp_case_re ]] || break; r="${BASH_REMATCH[3]}"; grp_open case ;;
+      *)
+        if [[ $t =~ $grp_fn_re ]]; then gfn="${BASH_REMATCH[2]}"; r="${BASH_REMATCH[3]}"
+        elif [[ $t =~ ^function[[:space:]]+([^[:space:]]+)([[:space:]].*)?$ ]]; then gfn="${BASH_REMATCH[1]}"; r="${BASH_REMATCH[2]}"
+        else break; fi ;;
+    esac
+    gs=" $r"
+  done
+  gfn=""
+}
+# ps_cds <text>: PowerShell runs (...), $(...) and @(...) in the command's own scope, so a cd in one moves the commands after it.
+ps_cds_re="(^|[;&|({$nl])[[:space:]]*(cd|pushd|chdir|set-location|sl)[[:space:]]+([^];&|(){}$nl]+)"
+ps_cds() {
+  local t="$1"
+  local -a a
+  shopt -s nocasematch
+  while [[ $t =~ $ps_cds_re ]]; do
+    t="${t#*"${BASH_REMATCH[0]}"}"
+    read -ra a <<<"${BASH_REMATCH[3]//[\"\']/}"
+    cd_to "$ask_dir" ${a[@]+"${a[@]}"}; ask_dir="$ask_to"
+  done
+  shopt -u nocasematch
+}
+
 # --- Shell wrappers (B34) -----------------------------------------------------------------------
 # A quoted string given to a shell or an interpreter is a script it runs: bash -c, sh -c and zsh -c (with any options before
 # -c), eval, powershell or pwsh -Command (or with no -File, the text itself) and cmd /c. Each such script is a view, read as a
@@ -1025,6 +1135,8 @@ wrap_gate='(^|[^[:alnum:]_-])((ba|z|da|k)?sh|eval|powershell|pwsh|cmd)(\.exe)?([
 # with the bodies in it, from the folder it runs in. The other rules read such a body where it stands (hsh, hbt), so only its
 # wrappers and its substitutions become views. A body a script file reads (bash tool.sh <<'E') is data, as it is for cat > file.
 # A << in a quoted string or a comment opens no heredoc, so the lines after it are read as commands (hdu marks the real ones).
+# B101: so is what an echo, a printf or a quoted PowerShell string prints into a shell (echo '...' | bash), also from inside a
+# group or a loop ({ echo '...'; } | bash). What a file, a download or a program prints isn't read, as the file in bash <file> isn't.
 x10=$'\x10'; x11=$'\x11'; x12=$'\x12'; x13=$'\x13'
 wcat_re="^[[:space:]]*(\\\$\\(|<\\(|\`)[[:space:]]*cat[[:space:]]*$x10([0-9]+)$x11<<[^$nl]*$nl$x12[0-9]+$x13[[:space:]]*[)\`][[:space:]]*\$"
 wsub_re='director|\.git([^[:alnum:]_-]|$)|(^|[^[:alnum:]_.-])(rm|rmdir|mv|remove-item|ri|del|erase|rd|move-item|mi|move)[[:space:]]'
@@ -1303,11 +1415,87 @@ wrap_body() {
   fi
   wbq+=("$t"); wbq_dir+=("$wdir"); wbq_cov+=("$((wtc | ${wbq_cov[wb]}))"); wbq_ps+=("$wps")
 }
-# wrap_stdin: the script a shell that names none reads from its stdin (win: b<n> for body <n>, s<text> for a here-string).
+# wrap_stdin <1 when the shell is the command itself>: the script a shell that names none reads from its stdin. win is what it gets there,
+# items that end in wsp: b<n> for body <n>, s<text> for a here-string, p<text> for printed text, x for one the guard can't decode. Printed
+# text, and what the shell's group gets (winh), count only for the command itself, since ls bash runs no shell.
+wsp=$'\x1c'
 wrap_stdin() {
-  case $win in b*) wrap_body "${win#b}" ;; s*) wrap_push "${win#s}" ;; esac
-  return 0
+  local r="$win$wsp" it p=""
+  (($1 || !winh)) || return 0
+  while [[ -n $r ]]; do
+    it="${r%%"$wsp"*}"; r="${r#*"$wsp"}"
+    case $it in
+      b*) wrap_body "${it#b}" ;;
+      s*) wrap_push "${it#s}" ;;
+      p*) ((!$1)) || p+="${p:+$nl}${it#p}" ;;
+      x) ((!$1)) || block "$MSG_ANSI" ;;
+    esac
+  done
+  wrap_push "$p"
 }
+# wrap_print: sets wpr to what the command in wcmd prints, as an item of win, when it is an echo, a printf or a quoted PowerShell string.
+# Whether a shell's echo reads \n as a line break differs, so text with a backslash is given both ways.
+wp_c=";&|';"; wp_m=$'\x14\x15\x16\x17\x05'
+wrap_print() {
+  local j=$cw n=${#wcmd[@]} f r used t="" u k
+  wpr=""
+  ((j < n)) || return 0
+  case ${wcmd[j]##*/} in
+    echo | write-output | write-host | write)
+      ((j++)); while [[ ${wcmd[j]:-} =~ ^-[neE]+$ ]]; do ((j++)); done
+      wrap_rest "$j"; t="$sc" ;;
+    printf)
+      ((j++)); [[ ${wcmd[j]:-} != -v ]] || return 0
+      [[ ${wcmd[j]:-} != -- ]] || ((j++))
+      f="${wcmd[j]:-}"; ((j++))
+      while :; do
+        r="$f"; used=0
+        while [[ $r == *%* ]]; do
+          t+="${r%%\%*}"; r="${r#*%}"
+          if [[ $r == %* ]]; then t+=%; r="${r#?}"
+          elif [[ $r =~ ^[^[:alpha:]]*[[:alpha:]] ]]; then t+="${wcmd[j]:-}"; r="${r#"${BASH_REMATCH[0]}"}"; ((j++)); used=1; fi
+        done
+        t+="$r"
+        ((used && j < n)) || break
+      done ;;
+    *)
+      ((wvps && n == 1)) || return 0
+      case ${wsrc[0]} in [\'\"]*) t="${wcmd[0]}" ;; @[\'\"]*) t="${wcmd[0]#@}"; t="${t%@}" ;; *) return 0 ;; esac ;;
+  esac
+  if [[ $t == *\\* ]] && ((!wvps)); then
+    u="$t"; for ((k = 0; k < 4; k++)); do str_swap "$u" "${wp_c:k:1}" "${wp_m:k:1}"; u="$SW"; done   # ansi_c splits at these
+    if ansi_c "\$'$u'"; then
+      u="$ansic"; for ((k = 0; k < 5; k++)); do str_swap "$u" "${wp_m:k:1}" "${wp_c:k:1}"; u="$SW"; done
+      t="$u$nl$t"
+    else wpr="x$wsp"; fi
+  fi
+  wpr+="p$t$wsp"
+}
+# wrap_grp: opens and closes the groups that the first words of wcmd name. gout is what a group that closes here printed.
+wrap_grp() {
+  local j=0
+  while ((j < ${#wcmd[@]})); do
+    case ${wcmd[j]} in
+      '{') if [[ -n $gfn ]]; then grp_open "f $gfn"; else grp_open '{'; fi; gfn="" ;;
+      '}') wrap_end '{' ;;
+      (esac) wpat=0; wrap_end case ;;
+      done) wrap_end do ;;
+      fi) wrap_end if ;;
+      if) grp_open if ;;
+      while | until) grp_open do ;;
+      then | else | elif | do | '!') ;;
+      for | select) grp_open do; break ;;
+      case) grp_open case; wpat=1; break ;;
+      function)
+        gfn="${wcmd[j+1]:-}"
+        wcmd=("${wcmd[@]:j+2}"); wsrc=("${wsrc[@]:j+2}"); j=0; continue ;;
+      *) break ;;
+    esac
+    j=$((j + 1))
+  done
+  ((${#wcmd[@]} == 0)) || [[ ${wcmd[0]} == '{' ]] || gfn=""
+}
+wrap_end() { grp_close "$1" && gout="${wlast:gat}" && wlast="${wlast:0:gat}"; }
 
 # wrap_push <script>: a non-empty script goes to wscripts, and wtc (1 when its wrapper runs it under a timeout, B42) to wscov.
 # wpx is 1 when the wrapper is a POSIX shell or eval, whose script is Bash text (B44), and wsposix gets it with each script.
@@ -1481,7 +1669,7 @@ ps_iex() {
 # arguments give it, or else the one its stdin gives it (B20). A cd moves wdir, the folder the commands after it run in, as ask_segment moves ask_dir (B19). Returns 1 for
 # PowerShell's -EncodedCommand, whose text is hidden.
 wrap_cmd() {
-  local m j n=${#wcmd[@]} w base p sc pr iw sin son wd="$wdir"
+  local m j n=${#wcmd[@]} w base p sc pr iw sin son wd="$wdir" self
   pre_end ${wcmd[@]+"${wcmd[@]}"}; m=$cw
   case ${wcmd[m]:-} in *grep | rg) win="" ;; esac   # a search for a shell's name runs none
   case ${wcmd[m]:-} in cd|pushd|Set-Location|sl|chdir) cd_to "$wdir" "${wcmd[@]:m+1}"; wdir="$ask_to"; return 0 ;; esac
@@ -1549,7 +1737,9 @@ wrap_cmd() {
         if [[ ${wcmd[j]} =~ ^/[ck]$ ]]; then sin=0; wrap_rest $((j + 1)); wrap_push "$sc"; break; fi
       done
     fi
-    ((sin)) && wrap_stdin
+    ((sin)) || continue
+    self=0; [[ $m == "$cw" || ${wcmd[cw]##*/} =~ ^(ssh|docker|podman|kubectl|wsl|su|chroot|flock)$ ]] && self=1
+    wrap_stdin "$self"
   done
   wdir="$wd"
   return 0
@@ -1618,18 +1808,20 @@ wrap_take() {
 
 # wrap_read <text> <folder> <1 when PowerShell text>: the commands of the text, each one's words read as the shell reads them, without
 # its redirections. wscripts gets the scripts the shells run. win is what the command being read gets on its stdin (wrap_stdin): its
-# own heredoc or here-string, or what the pipeline before it was given (wfeed), so cat <<'E' | tee x | bash runs the body; wlast is the
-# last one a command got, which a group hands on ({ cat <<'E' ... } | bash). In Bash a cd between ( and ) ends with them, so wdirs
-# keeps the folder each ( started in; the brackets of a case (a) cmd ;;) are its patterns' (wcase). Returns 1 when a quote or a substitution doesn't close, or a PowerShell command is encoded.
+# own heredoc or here-string, or what the pipeline before it was given or prints (wfeed), so cat <<'E' | tee x | bash runs the body; wlast
+# is what the commands in the open groups got or printed, which a group hands on ({ cat <<'E' ... } | bash). The groups (B101) keep the
+# folder a ( started in, and wpat is 1 where a case's pattern comes, whose brackets are no group's. wpp is 1 when a shell comes after a
+# |, so what the commands print matters. Returns 1 when a quote or a substitution doesn't close, or a PowerShell command is encoded.
 wrap_read() {
-  local s="" L=0 i=0 W="" w0=-256 c k i0 n fd wl=() wln=0 wv="" wcmd=() wsrc=() wpipe=0 wsep="" wvps=$3 win="" wfeed="" wlast="" hdu=() wdirs=() wcase=0
+  local s="" L=0 i=0 W="" w0=-256 c k i0 n fd wl=() wln=0 wv="" wcmd=() wsrc=() wpipe=0 wsep="" wvps=$3 win="" wfeed="" wlast="" hdu=() gdir gout="" gat=0 gfn="" gfc="" wpat=0 wpp=0 wout=0 wlt=0 winh=0 wpr
   # The runs of ordinary characters (no quote, escape, substitution, mark or separator) a word or a double-quoted string takes whole.
   if [[ $tool == PowerShell ]]; then
     sesc='`'; wrun_word='^[^[:space:];&|()<>$`'"'"'"'"$x10"']+'; wrun_dq='^[^"`$'"$x12"']+'
   else
     sesc='\'; wrun_word='^[^[:space:];&|()<>$`'"'"'"\\'"$x10"']+'; wrun_dq='^[^"\\$`'"$x12"']+'
   fi
-  wdir="$2"
+  wdir="$2"; grp_new
+  c="${1#*|}"; [[ $c != "$1" && ${c//[\"\'\\]/} =~ sh|cmd|/dev/|/proc/ ]] && wpp=1
   # B60: the table of a PowerShell view's plain assignments (pt_n, pt_v), and the view's text for the checks psb_prep makes.
   pt_n=(); pt_v=(); psb_prepped=0; psb_text="$1"
   # s holds a line at a time, and more only while a word goes on: a character costs a walk of all of s, so a long text would cost its
@@ -1637,10 +1829,11 @@ wrap_read() {
   while IFS= read -r c || [ -n "$c" ]; do wl+=("$c"); done <<<"$1"
   while :; do
     if ((i >= L)); then
-      if ((!wvps && !wpipe && ${#wcmd[@]} == 0)); then
+      if ((!wvps && !wpipe && !wpp && !wpat && ${#wcmd[@]} == 0 && ${#fn_n[@]} == 0)); then
         while ((wln < ${#wl[@]})); do
           c="${wl[wln]}"
           case ${c//[\"\']/} in   # the two tests after it cost more, and few lines hold these letters
+            *case* | *esac*) break ;;   # a case's brackets are no group's
             *sh* | *eval* | *cmd* | *source* | */dev/* | *cd* | *dir* | *location* | *sl*) if [[ $c =~ $wcd_re ]] || wrap_named "$c" 0; then break; fi ;;
           esac
           [[ $c =~ $wplain_re ]] || break
@@ -1659,22 +1852,38 @@ wrap_read() {
         if [[ $c == '&' ]] && { [[ ${s:i+1:1} == '>' ]] || { ((i)) && [[ ${s:i-1:1} == '|' ]]; }; }; then ((i++)); continue; fi
         if [[ $c == "$nl" ]] && ((wpipe && ${#wcmd[@]} == 0)); then ((i++)); continue; fi
         wsep="$c"; [[ -n $win ]] || win="$wfeed"
+        winh=0
+        if [[ -z $win ]] && ((!wlt && ${#gk[@]})); then win="${gi[${#gk[@]}-1]}"; winh=1; fi   # the group's own stdin
+        gdir="$wdir"
+        if ((!wvps && ${#wcmd[@]})); then wrap_grp; wdir="$gdir"; fi
         wrap_cmd || return 1
-        wpipe=0; wfeed=""
-        [[ $c == '(' || ${wcmd[0]:-} == '{' ]] && [[ -z $win ]] && wlast=""
+        if ((${#fn_n[@]})); then gdir="$wdir"; grp_call "${wcmd[cw]:-}"; wdir="$gdir"; fi
+        n=0; [[ $c == '|' && ${s:i+1:1} != '|' ]] && n=1   # a pipe, not ||
+        if ((wpp && (n || ${#gk[@]}))) && [[ $c != '(' ]]; then
+          wrap_print
+          if [[ -n $wpr ]]; then win="$wpr"; ((!wout)) || win=""; fi
+          [[ -n $win || ( ${#wcmd[@]} -gt 0 && ! ${wcmd[0]} =~ $wclose_re ) ]] || win="$gout"
+          [[ -z $win || $win == *"$wsp" ]] || win+="$wsp"
+          if ((!n)) && [[ $wsp$wlast != *"$wsp$win" ]]; then wlast+="$win"; fi
+        fi
+        wpipe=0; wfeed=""; gout=""; wout=0; wlt=0
         if [[ $c == '|' ]]; then
           wpipe=1
-          if [[ ${s:i+1:1} == '|' ]]; then ((i++))
-          elif [[ -n $win ]]; then wfeed="$win"
-          elif ((${#wcmd[@]} == 0)) || [[ ${wcmd[0]} =~ $wclose_re ]]; then wfeed="$wlast"; fi
+          if ((n)); then wfeed="$win"; else ((i++)); fi
         fi
-        [[ -n $win ]] && wlast="$win"
-        if [[ ${wcmd[0]:-} == case ]]; then wcase=1; elif [[ ${wcmd[0]:-} == esac ]]; then wcase=0; fi
-        win=""; wcmd=(); wsrc=(); ((i++))
-        if ((!wvps && !wcase)); then
-          if [[ $c == '(' ]]; then wdirs+=("$wdir")
-          elif [[ $c == ')' ]] && ((${#wdirs[@]})); then k=$((${#wdirs[@]} - 1)); wdir="${wdirs[k]}"; unset "wdirs[k]"; fi
-        fi ;;
+        gdir="$wdir"
+        case $c in
+          '(')
+            ((wpat)) || grp_open '('   # with win, which the group's commands read
+            gfn=""; gfc=""; ((${#wcmd[@]})) && gfc="${wcmd[${#wcmd[@]}-1]}" ;;
+          ')')
+            if ((wpat)); then wpat=0
+            else ((${#wcmd[@]})) || gfn="$gfc"; wrap_end '('; fi
+            gfc="" ;;
+          ';') if [[ ${s:i+1:1} == [\;\&] ]] && grp_top case; then [[ ${s:i+1:1} == '&' ]] || grp_alt; wpat=1; ((i++)); fi ;;
+        esac
+        ((wvps)) || wdir="$gdir"
+        win=""; wcmd=(); wsrc=(); ((i++)) ;;
       '#') k="${s:i}"; k="${k%%"$nl"*}"; ((i += ${#k})) ;;
       "$x12")   # a heredoc's body: skipped, or read as commands when no heredoc was opened for it
         k="${s:i+1}"; k="${k%%"$x13"*}"
@@ -1696,7 +1905,11 @@ wrap_read() {
           '<<<') k="s$wv" ;;
           '<') [[ $wv =~ $wcat_re ]] && k="b${BASH_REMATCH[2]}" ;;   # bash < <(cat <<'E' ...)
         esac
-        [[ -n $k && ( -z $fd || $fd == 0 ) ]] && win="$k" ;;
+        [[ -n $k && ( -z $fd || $fd == 0 ) ]] && win="$k"
+        case $c in
+          '<'*) [[ -n $fd && $fd != 0 ]] || wlt=1 ;;
+          '>'*) [[ ( -n $fd && $fd != 1 ) || $wv == 1 || $wv == /dev/stdout || $wv == /dev/fd/1 ]] || wout=1 ;;
+        esac ;;
       *) i0=$i; wrap_take || return 1; wcmd+=("$wv"); wsrc+=("${s:i0:i-i0}") ;;   # wsrc: each word as written (B60)
     esac
   done
@@ -1826,17 +2039,24 @@ ask_current() { # ask_current <folder>: asks when a push of the current branch g
 pre_re='^([A-Za-z_][A-Za-z0-9_]*=.*|env|time|nohup|exec|command|builtin|sudo|doas|timeout|xargs|nice|ionice|setsid|stdbuf|if|then|else|elif|do|while|until|!|-.*|[0-9]+(\.[0-9]+)?[smhd]?|(SIG)?(HUP|INT|QUIT|KILL|TERM|USR[12])|L)$'
 # pre_end <words>: sets cw to the place of the command's name among the words, and edir to the folder env -C runs it in.
 pre_end() {
-  local isenv=0
+  local isenv=0 wr=""
   cw=0; edir=""
   while (($#)); do
     if ((isenv)); then
       case $1 in
-        -C|--chdir) edir="${2:-}"; cw=$((cw + 1)); shift; (($#)) || return 0 ;;
+        -C|--chdir) edir="${2:-}"; cw=$((cw + 1)); shift; (($#)) || return 0; cw=$((cw + 1)); shift; continue ;;
         --chdir=*) edir="${1#*=}" ;;
       esac
     fi
-    [[ $1 == '{' || $1 =~ $pre_re || ( -n $edir && $1 == "$edir" ) ]] || return 0
-    [[ $1 == env ]] && isenv=1
+    [[ $1 == '{' || $1 =~ $pre_re ]] || return 0
+    if [[ $1 != -* ]]; then
+      isenv=0; [[ $1 == env ]] && isenv=1
+      case $1 in *=* | [0-9]*) ;; *) wr="$1" ;; esac
+    elif [[ -n $wr ]] && opt_val "$wr" "$1" "${2:-}"; then   # its value is no command (sudo -u me git)
+      cw=$((cw + 1)); shift
+      [[ ${1:-} != '$' ]] || { cw=$((cw + 1)); shift; }   # ${ME} reads as $ ME here
+      (($#)) || return 0
+    fi
     cw=$((cw + 1)); shift
   done
 }
@@ -3410,7 +3630,7 @@ outre='^(/|~|[A-Za-z]:|\$[A-Za-z_{])|(^|/)\.\.(/|$)'
 dotsre='(^|/)\.\.(/|$)'
 IFS=';&|' read -r -d '' -a gsegs <<<"$fcode" || true
 ask_dir="${vdir[vi]-.}"; ask_branch=""   # each reading starts in the same folder, a substitution's in its command's (B15)
-sdir=(); gdirs=(); gcase=0
+sdir=(); grp_new; win=""; wlast=""
 for gs in "${gsegs[@]}"; do
   ((SECONDS < late_s)) || late   # a short command can hold hundreds of segments that each start git (ask_current)
   # In a git command, an unquoted brace expansion ({a,b} or {a..b}) or $IFS spells a word the parsing
@@ -3421,17 +3641,21 @@ for gs in "${gsegs[@]}"; do
     [[ $gb =~ \{[^{}[:space:]]*(,|\.\.)[^{}[:space:]]*\} ]] && block "a brace expansion in a git command can spell a flag past this check"
     [[ $gs =~ \$\{?IFS ]] && block "\$IFS in a git command can split a word into a flag past this check"
   fi
-  # B22: in Bash a cd between ( and ) ends with them, so gdirs keeps the folder each ( started in. A comment's brackets are
-  # text, and those of a case (a) cmd ;;) are its patterns'.
-  gopen=""; gclose=""
-  [[ $gs =~ ^[[:space:]]*esac([[:space:]\)]|$) ]] && gcase=0
-  if ((${vps[vi]:-0} == 0 && !gcase)) && ! [[ $gs =~ ^[[:space:]]*# ]]; then
-    if [[ $gs =~ ^([[:space:]\(]*)case[[:space:]] ]]; then gcase=1; gopen="${BASH_REMATCH[1]//[^(]/}"
-    else gopen="${gs//[^(]/}"; gclose="${gs//[^)]/}"; fi
+  # B22, B101: in Bash a cd between ( and ) ends with them, and a function's or a case's name, braces and patterns are no part of the
+  # command after them (Groups, above). A comment's brackets are text.
+  gt="$gs"; gclose=""; gdir="$ask_dir"
+  if ((${vps[vi]:-0} == 0)) && ! [[ $gs =~ ^[[:space:]]*# ]]; then
+    if [[ $gs == *[\(\{\}]* || $gs == *case* || $gs == *esac* || $gs == *function* ]] || grp_top case; then grp_seg
+    elif [[ $gs == *[![:space:]]* ]]; then gfn=""; fi
+    gopen="${gs//[^(]/}"; gclose="${gs//[^)]/}"
+    for ((k = 0; k < ${#gopen}; k++)); do grp_open '('; done
   fi
-  for ((k = 0; k < ${#gopen}; k++)); do gdirs+=("$ask_dir"); done
-  gt="$gs"   # the folder each substitution in this segment runs in (B15)
-  while [[ $gt == *$'\x1a'* ]]; do gt="${gt#*$'\x1a'}"; sdir[${gt%%$'\x1b'*}]="$ask_dir"; done
+  ask_dir="$gdir"
+  # the folder each substitution in this segment runs in (B15); one in PowerShell moves it too (B101)
+  while [[ $gt == *$'\x1a'* ]]; do
+    gt="${gt#*$'\x1a'}"; k="${gt%%$'\x1b'*}"; sdir[k]="$ask_dir"
+    ((${vps[vi]:-0} == 0)) || ps_cds "${subc[k]:-}"
+  done
   gs_braced="$gs"   # tool_run reads the braces, which the next line blanks
   gs="${gs//$brackets/ }"
   read -ra w <<<"$gs"
@@ -3493,7 +3717,10 @@ for gs in "${gsegs[@]}"; do
   ((isdir)) && dir_segment
   ask_segment
   [[ -z $edir ]] || ask_dir="$sd"
-  for ((k = ${#gclose}; k > 0 && ${#gdirs[@]} > 0; k--)); do j=$((${#gdirs[@]} - 1)); ask_dir="${gdirs[j]}"; unset "gdirs[j]"; done
+  gdir="$ask_dir"
+  ((${#fn_n[@]} == 0)) || grp_call "${v[cw]:-}"
+  for ((k = ${#gclose}; k > 0; k--)); do grp_close '(' || break; done
+  ask_dir="$gdir"
   # T334: git cherry-pick, revert, rebase and am make commits without the pre-commit hook, so the record gate never judges
   # them. They are blocked where git is the command the segment runs (after the words of pre_re, by its name in any case,
   # after a path and with .exe, past git's own options such as -C and -c), never where the words are another command's
