@@ -14,8 +14,9 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { ROOT, json, openclaw, options, slash, stateDir } from "./openclaw.mjs";
-import { agentId, agentsOf } from "./plugin/core.js";
+import { ROOT, WORKSPACE_FILES, inside, json, openclaw, options, slash, stateDir } from "./openclaw.mjs";
+import { agentId, agentsOf, expandHome } from "./plugin/core.js";
+import { missing } from "./programs.mjs";
 import { SCENARIOS, qualify } from "./qualify.mjs";
 
 const opt = options(["model", "build-anyway", "openclaw"], ["models", "accept-identity"]);
@@ -25,7 +26,6 @@ const read = (name) => { try { return JSON.parse(fs.readFileSync(path.join(KEEP,
 const save = (name, value) => { fs.mkdirSync(KEEP, { recursive: true }); fs.writeFileSync(path.join(KEEP, name), JSON.stringify(value, null, 2) + "\n"); };
 const git = (...args) => spawnSync("git", args, { cwd: ROOT, encoding: "utf8", windowsHide: true }).stdout?.trimEnd() ?? "";
 const samePath = (a, b) => { const [x, y] = [a, b].map((p) => path.resolve(p)); return process.platform === "win32" ? x.toLowerCase() === y.toLowerCase() : x === y; };
-const inside = (file) => { const rel = path.relative(ROOT, path.resolve(file)); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
 
 let failed = 0, warned = 0;
 const ok = (text) => console.log(`  ok    ${text}`);
@@ -56,6 +56,23 @@ for (const id of mains) {
 const wrong = here.filter((id) => { const w = entries[id].workspace ?? agents.defaults?.workspace; return w && inside(w); });
 if (wrong.length) fail(`the workspace of ${wrong.join(", ")} is inside the project, where OpenClaw would keep its own files`, SETUP);
 else if (here.length) ok("workspace: outside the project");
+for (const id of here) {
+  const e = entries[id], dir = path.resolve(expandHome(e.workspace ?? agents.defaults?.workspace ?? path.join(stateDir(), `workspace-${id}`)));
+  const differs = [e.contextInjection !== "never" && 'contextInjection isn\'t "never"', e.memory?.search?.enabled !== false && "memory.search.enabled isn't false"].filter(Boolean);
+  if (differs.length) fail(`settings: OpenClaw gives ${id} its own instruction files or memory beside the project's: ${differs.join(", ")}`, SETUP);
+  const first = path.join(dir, "BOOTSTRAP.md"), gone = WORKSPACE_FILES.filter((f) => !fs.existsSync(path.join(dir, f)));
+  if (fs.existsSync(first)) fail(`workspace: OpenClaw's first-run task is left in ${slash(first)}, and ${id} is told to follow it`, "delete that file");
+  if (gone.length && !inside(dir)) fail(`workspace: ${gone.join(", ")} missing in ${slash(dir)}, so OpenClaw would make its own files there`, SETUP);
+}
+// Each program as an agent finds it: in the folders saved for it, then in the system's, not in this terminal's PATH.
+const everyone = json(run(["config", "get", "tools", "--json"]))?.exec?.pathPrepend ?? [];
+const sets = new Map(); // the folders → the agents that have them
+for (const id of here) { const key = JSON.stringify(entries[id].tools?.exec?.pathPrepend ?? everyone); sets.set(key, [...(sets.get(key) ?? []), id]); }
+for (const [key, ids] of sets) {
+  const lacks = missing(JSON.parse(key)), needed = lacks.filter((p) => !p.optional), rest = lacks.filter((p) => p.optional).map((p) => p.name);
+  for (const p of needed) fail(`programs: ${ids.join(", ")} can't run ${p.name}`, `install it if this machine lacks it (${p.get}); then ${SETUP}`);
+  if (!needed.length) ok(`programs: ${ids.join(", ")} can run all that are needed${rest.length ? ` (not ${rest.join(" or ")}, which is optional)` : ""}`);
+}
 const OWN = ["SOUL.md", "IDENTITY.md", "USER.md", "TOOLS.md", "HEARTBEAT.md", "BOOTSTRAP.md", "MEMORY.md"].filter((f) => fs.existsSync(path.join(ROOT, f)));
 if (OWN.length) fail(`files OpenClaw keeps for an agent are in the project: ${OWN.join(", ")}`, "look at each, and move or delete those that aren't the app's own");
 

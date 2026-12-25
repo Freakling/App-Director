@@ -13,7 +13,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WINDOWS = process.platform === "win32";
 const GUARD_MS = 12000; // below OpenClaw's own 15 s for before_tool_call, which blocks the call when it runs out
 
-const expandHome = (p) => (p === "~" || /^~[/\\]/.test(p) ? path.join(os.homedir(), p.slice(1)) : p);
+export const expandHome = (p) => (p === "~" || /^~[/\\]/.test(p) ? path.join(os.homedir(), p.slice(1)) : p);
 
 // OpenClaw's own form of an agent's id: lower case, with - for what an id can't hold. Its settings may spell it otherwise.
 export const agentId = (id) => {
@@ -466,17 +466,27 @@ function roleContext(id, team) {
   return ready.length ? ["## Your agents", `Start them with \`sessions_spawn\`, always with \`model\`: ${ready.map((r) => `the ${r} is agentId "${me}-${r}"`).join(", ")}.`] : [];
 }
 
+// Where files go. The workspace is the agent's own folder in OpenClaw, whose prompt calls it the place for its memory.
+function filesContext(root, id, workspace) {
+  const memory = "Nothing about the project is remembered outside it: a decision goes in the project's records, never in OpenClaw's memory, MEMORY.md or another file of yours.";
+  const role = roleOf(id);
+  if (role === "reviewer" || role === "researcher") return `You write no files, temporary ones included: what you found goes in your report. ${memory}`;
+  const own = workspace && !inside(root, path.resolve(workspace)) ? `your own folder, \`${workspace.replace(/\\/g, "/")}\`: name them by their full path` : "a folder outside the project, by their full path";
+  return `Temporary files and scripts you only try something with go in ${own}. Everything of the app goes in the project: code, tests, documents and records. ${memory}`;
+}
+
 // What a session in the project is told: how to use this, the skills, the project's AGENTS.md and the rules. OpenClaw
 // cuts a plugin's text at a quarter of the model's context window, from the end, so the first lines say what to do then.
 // id is the session's agent, team the ids of all agents that work in the project.
-// may is what mayBuild says of the session's model.
-export function sessionContext(root, id = "", team = [], may = {}) {
+// may is what mayBuild says of the session's model, workspace the agent's own folder.
+export function sessionContext(root, id = "", team = [], may = {}, workspace = "") {
   const read = (f) => (fs.existsSync(path.join(root, f)) ? fs.readFileSync(path.join(root, f), "utf8").replace(/\r\n/g, "\n").trim() : "");
   return [
     `# App Director project: ${root.replace(/\\/g, "/")}`,
-    "You work in this project, and its instructions below come before your workspace's. When this text ends with a note that it was truncated, read `AGENTS.md` and `.app-director/rules.md` in the project before any work.",
+    "You work in this project and follow its instructions below. When this text ends with a note that it was truncated, read `AGENTS.md` and `.app-director/rules.md` in the project before any work.",
     may.no && `You can read and answer here, and not change files: ${may.no}. When a request needs a change, say so, and that \`node .openclaw/doctor.mjs --models\` tests the project's models.`,
     may.warning && `Warning: ${may.warning}`,
+    "## Where files go", filesContext(root, id, workspace),
     ...roleContext(id, team),
     "## Skills", skillTriggers(root),
     "## AGENTS.md", read("AGENTS.md"),

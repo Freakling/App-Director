@@ -32,7 +32,7 @@ export default definePluginEntry({
       if (ctx.modelProviderId && ctx.modelId) models.set(session(ctx), `${ctx.modelProviderId}/${ctx.modelId}`);
       if (inTest(root)) logTest(root, "session"); else noteSession(root, ctx);
       const told = await recordMessage(root, event, ctx);
-      return { appendSystemContext: sessionContext(root, agentOf(ctx), team(root), may(root, ctx)), ...(told ? { appendContext: told } : {}) };
+      return { appendSystemContext: sessionContext(root, agentOf(ctx), team(root), may(root, ctx), ctx.workspaceDir), ...(told ? { appendContext: told } : {}) };
     });
     api.on("before_agent_run", async (event, ctx) => {
       const root = project(ctx);

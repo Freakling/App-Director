@@ -68,7 +68,7 @@ Either way, onboarding works out whether this is a new app, an existing app or a
 3. agrees with you who owns what;
 4. ends with one commit for you to approve.
 
-With OpenClaw it also sets up the project's agents there, tests whether your model can follow the procedures, and ends when `node .openclaw/doctor.mjs` finds nothing to fix. Afterwards, restart Claude Code so the new commands load. Each new clone later needs one command: `bash tools/setup-clone.sh`.
+With OpenClaw it also sets up the project's agents there, shows you which programs they will use, tests whether your model can follow the procedures, and ends when `node .openclaw/doctor.mjs` finds nothing to fix. Afterwards, restart Claude Code so the new commands load. Each new clone later needs one command: `bash tools/setup-clone.sh`.
 
 ### Upgrade
 
@@ -173,11 +173,14 @@ your-app/
 │  App Director's, OpenClaw adapter: updated on upgrade
 ├── .openclaw/setup.mjs         sets up the project's agents in OpenClaw: yours, the builder, the reviewer, the researcher
 ├── .agents/skills/             the same skills, copied from the Claude Code adapter by the installer
+├── .openclaw/programs.mjs      finds the programs the workflow and your app need, such as Git and gitleaks
 ├── .openclaw/doctor.mjs        checks the setup, and tests whether a model can follow the procedures
 └── .openclaw/plugin/           gives sessions in the project the rules, runs the same guards and records your typed
                                 approval of a summary; setup.mjs installs it into OpenClaw
 ```
 An app gets the adapters you choose: `install.sh --tools claude` (the default), `openclaw`, `claude,openclaw`, or `none` for the core only.
+
+**Where files go in OpenClaw.** OpenClaw gives each agent a folder of its own, called its workspace. App Director's agents work as they do in Claude Code: your git repository holds the app and all its records, and the workspace, outside the repository, holds only temporary files, such as a script the agent tries something with. Setup turns off OpenClaw's own instruction files and memory search for these agents, so what is decided is written in your project and not remembered somewhere else. Your other OpenClaw agents stay as they are.
 
 Machine-local and gitignored: `.app-director/state/` (check cache) and `.claude/settings.local.json`.
 
