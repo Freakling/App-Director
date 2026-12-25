@@ -4,9 +4,40 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T70 · B29 · R1
+**Next IDs:** T71 · B33 · R1
 
 ## Queue
+
+### T70 · Merging a pull request asks first · done · S · agent
+- Touches: framework/.claude/hooks/guard-commands.sh, framework/.app-director/rules.md, README.md, selftest.sh, CHANGELOG.md, TASKS.md
+- Done when: `gh pr merge`, and the same through `gh api`, ask the human first, as a push to main does (test) · reading a pull request doesn't ask (test) · the selftest passes (check)
+- Brief: Scope › Planned framework changes
+- Stories: none
+- Source: Director-Driven-Development T382
+
+### B32 · A push that names many branches can be refused as too long on a busy machine · done · S · agent · low
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md, TASKS.md
+- Repro: with the machine busy, give the guard a `git push` with nine words → expected: judged as quickly as a push with two / actual: it started git twice per word in each of three readings, which can pass the guard's 6 seconds
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B102
+
+### B31 · A commit message that puts a reader's name before a secret file's is refused · done · S · agent · low
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md, TASKS.md
+- Repro: give the guard `git commit -m` with a message that says "more" and then names an env file → expected: it passes, since a message reads nothing / actual: refused as a read
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B105
+
+### B30 · Rarer ways to run printed text or a moved folder get past the command guard · done · S · agent · low
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md, TASKS.md
+- Repro: give the guard `bash <(echo '...')`, `echo '...' > >(bash)`, `echo '...' | bash -c 'bash'` or `f() { echo '...'; }; f | bash` with a force push as the text, or `f() { rm notes.md; }; cd director; f` → expected: refused / actual: they passed
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B107
+
+### B29 · After a cd to a folder that doesn't exist, the command guard loses track of the folder · done · S · agent · low
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md, TASKS.md
+- Repro: with no `director/art`, give the guard `cd director; cd art; rm a.md` → expected: refused, since the shell is still in `director/` / actual: it passed
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B110
 
 ### B28 · In OpenClaw on Windows, nothing tells the agent how to write the Approved line in PowerShell · done · S · agent · med
 - Touches: framework/.openclaw/plugin/core.js, tests/openclaw-plugin.mjs, CHANGELOG.md, TASKS.md

@@ -1043,7 +1043,7 @@ grp_close() {
     esac
   done
   ((n >= 0)) || return 1
-  gat=${go[n]}
+  gat=${go[n]}; gkind="$k"
   case $k in
     '(') gdir="${gd[n]}" ;;
     'f '*)
@@ -1127,7 +1127,12 @@ ps_cds() {
 # shell behind a prefix (nice -n 5 bash -c) is found too. A command whose quoting it can't close is blocked, and so is
 # PowerShell's -EncodedCommand, whose text is hidden from every rule.
 WRAP_MAX=4
-wrap_gate='(^|[^[:alnum:]_-])((ba|z|da|k)?sh|eval|powershell|pwsh|cmd)(\.exe)?([[:space:];&|()<>]|$)|(^|[^[:alnum:]_-])(source|\.)[[:space:]]+/dev/'
+wrap_gate='(^|[^[:alnum:]_-])((ba|z|da|k)?sh|eval|powershell|pwsh|cmd)(\.exe)?([[:space:];&|()<>]|$)|(^|[^[:alnum:]_-])(source|\.)[[:space:]]+(/dev/|<\()'
+# B107: a script that runs a shell which reads the stdin the script was given (bash -c 'bash', sh -c 'cat | sh'): a shell at a
+# command's place with flags alone, or with -s, or anything that reads /dev/stdin.
+wreads_re="(^|[;&|({\`$nl])[[:space:]]*((env|sudo|nohup|nice|command|exec|then|do|else|timeout[[:space:]]+[^[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|((ba|z|da|k)?sh)[[:space:]]+-[a-zA-Z]*c)[[:space:]]+)*([^[:space:];&|]*/)?((ba|z|da|k)?sh|pwsh|powershell|cmd)(\\.exe)?"
+wreads_re+="(([[:space:]]+[-+/][^[:space:];&|()<>]*)*[[:space:]]*(\$|[;&|)}<>\`$nl])|[[:space:]]+-[a-zA-Z]*s([[:space:]]|\$))|/dev/stdin|/dev/fd/0|/proc/self/fd/0"
+wreads() { local t="${1//[\"\']/}"; [[ $t =~ $wreads_re ]]; }
 # B20: what a shell reads from its stdin is a script it runs too: a heredoc (bash <<'E'), a here-string (bash <<< '...'), either one
 # piped into it (cat <<'E' | bash), or a heredoc a substitution prints (bash -c "$(cat <<'E' ...)"). wrap_bodies takes the bodies out
 # of a text, so a message's quotes pair with nothing, and marks where each was: x10 <n> x11 before its << and x12 <n> x13 in its
@@ -1161,6 +1166,8 @@ hshell_re='(^|[^[:alnum:]_./-])((ba|z|da|k)?sh|eval|source|exec)(\.exe)?([[:spac
 # (&), a ./, ../ or .\ path, a dot-source, or the .git folder (git runs its hooks from there). A quoted name is read with its
 # quotes removed (see the cat or tee rule below).
 hcat_re='^[[:space:]]*(cat|tee)([[:space:]]|$)'
+# B107: a case's pattern, and case x in before it, is no part of the command whose heredoc follows it.
+hpat_re='^[[:space:]]*(case[[:space:]]+[^[:space:]]+[[:space:]]+in[[:space:]]+)?\(?[^][()<>$`"'"'"'[:space:]]+\)(.*)$'
 hrun_re='(^|[^[:alnum:]_./-])((ba|z|da|k)?sh|eval|source|exec|pwsh|powershell|cmd|python3?|py|perl|ruby|node|ssh|chmod|iex|invoke-expression|make|npm|npx|yarn|pnpm)(\.exe)?([[:space:];&|()<>]|$)'
 hrun_re+="|(^|[[:space:];&|()])\\.\\.?[/\\\\]|(^|[[:space:];|()])&[[:space:]]|(^|[;&|()$nl][[:space:]]*)\\.[[:space:]]|\\.git[/\\\\]"
 # hd_open <line> (B99): 0 when a << in the line opens a heredoc, as the shell reads it: not in a quoted string, a comment, ${...}, an
@@ -1242,6 +1249,7 @@ hd_open() {
 # run. <quoted> is the delimiter's quote, empty when it's unquoted.
 body_kind() {
   local line="$1" q="$2" hpre="${3##*[;&|]}" hsub hcom=0
+  [[ ! $hpre =~ $hpat_re ]] || hpre="${BASH_REMATCH[2]}"
   str_swap "$hpre" '$(cat' ''; hsub="$SW"
   [[ $hsub != *'$('* && $hsub != *'<('* && $hsub != *'>('* && $hsub != *"$bt"* ]] && ! [[ $line =~ $hshell_re ]] && hcom=1
   bk=sh
@@ -1440,6 +1448,9 @@ wrap_print() {
   local j=$cw n=${#wcmd[@]} f r used t="" u k
   wpr=""
   ((j < n)) || return 0
+  for ((k = ${#fo_n[@]} - 1; k >= 0; k--)); do   # B107: a function prints what its body does
+    [[ ${fo_n[k]} != "${wcmd[j]}" ]] || { wpr="${fo_p[k]}"; return 0; }
+  done
   case ${wcmd[j]##*/} in
     echo | write-output | write-host | write)
       ((j++)); while [[ ${wcmd[j]:-} =~ ^-[neE]+$ ]]; do ((j++)); done
@@ -1495,7 +1506,44 @@ wrap_grp() {
   done
   ((${#wcmd[@]} == 0)) || [[ ${wcmd[0]} == '{' ]] || gfn=""
 }
-wrap_end() { grp_close "$1" && gout="${wlast:gat}" && wlast="${wlast:0:gat}"; }
+wrap_end() {
+  grp_close "$1" || return 1
+  gout="${wlast:gat}"; wlast="${wlast:0:gat}"
+  if [[ $gkind == 'f '* ]]; then fo_n+=("${gkind#f }"); fo_p+=("$gout"); gout=""; fi   # it prints when it's called (B107)
+}
+# wrap_procsub <text of <(...)>: what its commands print is what the reader of the substitution gets, so it's added to win (B107).
+wrap_procsub() {
+  local s="$1" L=${#1} i=0 i0 W="" w0=-256 wv="" c cw edir out=""
+  local -a wcmd=() wsrc=()
+  while :; do
+    c=""; ((i >= L)) || c="${s:i:1}"
+    case $c in
+      ' ' | $'\t') ((i++)) ;;
+      '' | ';' | '&' | '|' | "$nl" | '(' | ')')
+        if ((${#wcmd[@]})); then pre_end "${wcmd[@]}"; wrap_print; out+="$wpr"; fi
+        [[ -n $c ]] || break
+        wcmd=(); wsrc=(); ((i++)) ;;
+      *)
+        i0=$i; wrap_word || break
+        if ((i > i0)); then wcmd+=("$wv"); wsrc+=("${s:i0:i-i0}"); else ((i++)); fi ;;
+    esac
+  done
+  [[ -z $out ]] || win="${win:+$win$wsp}$out"
+}
+# wrap_outs: a shell in >(...) reads what the command writes there (echo x > >(bash), echo x | tee >(bash)), and after exec >
+# >(bash) what every later command prints (B107).
+wrap_outs() {
+  local it feed=$wexec sw="$win"
+  for it in ${wouts[@]+"${wouts[@]}"}; do
+    it="${it#??}"; it="${it%?}"
+    [[ ! $it =~ ^[[:space:]]*(e|f)?(grep|rg)[[:space:]] && $it =~ $wrap_gate ]] && feed=1
+  done
+  wouts=()
+  ((feed)) || return 0
+  [[ ${#wcmd[@]} != 1 || ${wcmd[0]} != exec ]] || wexec=1   # exec alone moves the shell's own output
+  wrap_print
+  win="$win$wsp$wpr$wsp$gout"; wrap_stdin 1; win="$sw"
+}
 
 # wrap_push <script>: a non-empty script goes to wscripts, and wtc (1 when its wrapper runs it under a timeout, B42) to wscov.
 # wpx is 1 when the wrapper is a POSIX shell or eval, whose script is Bash text (B44), and wsposix gets it with each script.
@@ -1705,23 +1753,23 @@ wrap_cmd() {
           -- | -) ((j + 1 < n && !son)) && { wrap_file "${wcmd[j + 1]}" || sin=0; }; break ;;
           --rcfile | --init-file) ((j++)) ;;
           --*) ;;
-          [-+]*c*) sin=0; [[ ${wcmd[j]} == *o ]] && ((j++)); ((j + 1 < n)) && wrap_push "${wcmd[j + 1]}"; break ;;
+          [-+]*c*) sin=0; [[ ${wcmd[j]} == *o ]] && ((j++)); ((j + 1 < n)) && { wrap_push "${wcmd[j + 1]}"; wreads "${wcmd[j + 1]}" && sin=1; }; break ;;
           [-+]*o) [[ ${wcmd[j]} == -*s* ]] && son=1; ((j++)) ;;   # -o takes the next word, in a cluster too (-euo pipefail)
           -*s*) son=1 ;;
           [-+]*) ;;
           *) ((son)) || wrap_file "${wcmd[j]}" || sin=0; break ;;
         esac
       done
-    elif [[ ( $base == source || $base == . ) && ${wcmd[m + 1]:-} == /dev/* ]]; then
+    elif [[ ( $base == source || $base == . ) && ( ${wcmd[m + 1]:-} == /dev/* || ${wcmd[m + 1]:-} == '<('* ) ]]; then
       wpx=1; wrap_file "${wcmd[m + 1]}" && sin=1
     elif ((!pr)) && [[ $base == eval ]]; then
-      wrap_rest $((m + 1)); wrap_push "$sc"
+      wrap_rest $((m + 1)); wrap_push "$sc"; wreads "$sc" && sin=1
     elif ((!pr)) && [[ $base =~ ^(powershell|pwsh)(\.exe)?$ ]]; then
       sin=1   # with no script, or with - as its script, it reads stdin
       for ((j = m + 1; j < n; j++)); do
         w="${wcmd[j]}"; p="${w#[-/]}"
         if [[ $w == [-/]* && -n $p ]]; then
-          [[ command == "$p"* ]] && { wrap_rest $((j + 1)); [[ $sc == - ]] || { sin=0; wrap_push "$sc"; }; break; }
+          [[ command == "$p"* ]] && { wrap_rest $((j + 1)); [[ $sc == - ]] || { sin=0; wrap_push "$sc"; wreads "$sc" && sin=1; }; break; }
           [[ file == "$p"* ]] && { [[ ${wcmd[j + 1]:-} == - ]] || sin=0; break; }
           [[ encodedcommand == "$p"* ]] && return 1
           continue
@@ -1734,7 +1782,7 @@ wrap_cmd() {
     elif ((!pr)) && [[ $base =~ ^cmd(\.exe)?$ ]]; then
       sin=1
       for ((j = m + 1; j < n; j++)); do
-        if [[ ${wcmd[j]} =~ ^/[ck]$ ]]; then sin=0; wrap_rest $((j + 1)); wrap_push "$sc"; break; fi
+        if [[ ${wcmd[j]} =~ ^/[ck]$ ]]; then sin=0; wrap_rest $((j + 1)); wrap_push "$sc"; wreads "$sc" && sin=1; break; fi
       done
     fi
     ((sin)) || continue
@@ -1744,10 +1792,13 @@ wrap_cmd() {
   wdir="$wd"
   return 0
 }
-# wrap_file <word>: 0 when a shell given the word as its script file reads its stdin, or a heredoc the word prints (<(cat <<'E' ...)).
+# wrap_file <word>: 0 when a shell given the word as its script file reads its stdin, or what the word prints (<(cat <<'E' ...),
+# <(echo '...'), B107).
 wrap_file() {
   case $1 in /dev/stdin | /dev/fd/0 | /proc/self/fd/0) return 0 ;; esac
-  [[ $1 =~ $wcat_re ]] && win="b${BASH_REMATCH[2]}"
+  if [[ $1 =~ $wcat_re ]]; then win="b${BASH_REMATCH[2]}"; return 0; fi
+  [[ $1 == '<('*')' ]] || return 1
+  wrap_procsub "${1:2:${#1}-3}"
 }
 
 # wrap_named <text> <1 when PowerShell text>: 0 when the text, its quotes removed, names a shell, eval, PowerShell or cmd. T294: a
@@ -1820,8 +1871,10 @@ wrap_read() {
   else
     sesc='\'; wrun_word='^[^[:space:];&|()<>$`'"'"'"\\'"$x10"']+'; wrun_dq='^[^"\\$`'"$x12"']+'
   fi
-  wdir="$2"; grp_new
+  wdir="$2"; grp_new; fo_n=(); fo_p=()
+  local wouts=() wexec=0
   c="${1#*|}"; [[ $c != "$1" && ${c//[\"\'\\]/} =~ sh|cmd|/dev/|/proc/ ]] && wpp=1
+  [[ $1 != *[\<\>]'('* ]] || wpp=1
   # B60: the table of a PowerShell view's plain assignments (pt_n, pt_v), and the view's text for the checks psb_prep makes.
   pt_n=(); pt_v=(); psb_prepped=0; psb_text="$1"
   # s holds a line at a time, and more only while a word goes on: a character costs a walk of all of s, so a long text would cost its
@@ -1857,6 +1910,7 @@ wrap_read() {
         gdir="$wdir"
         if ((!wvps && ${#wcmd[@]})); then wrap_grp; wdir="$gdir"; fi
         wrap_cmd || return 1
+        wrap_outs
         if ((${#fn_n[@]})); then gdir="$wdir"; grp_call "${wcmd[cw]:-}"; wdir="$gdir"; fi
         n=0; [[ $c == '|' && ${s:i+1:1} != '|' ]] && n=1   # a pipe, not ||
         if ((wpp && (n || ${#gk[@]}))) && [[ $c != '(' ]]; then
@@ -1891,7 +1945,9 @@ wrap_read() {
         else s="${hdb[k]}${hde[k]}$nl${s:i+2+${#k}}"; L=${#s}; i=0; w0=-256; fi ;;
       "$x10" | '<' | '>')
         if [[ $c != "$x10" && ${s:i+1:1} == '(' && $tool != PowerShell ]]; then
-          i0=$i; wrap_take || return 1; wcmd+=("$wv"); wsrc+=("${s:i0:i-i0}"); continue
+          i0=$i; wrap_take || return 1; wcmd+=("$wv"); wsrc+=("${s:i0:i-i0}")
+          [[ $wv != '>('*')' ]] || wouts+=("$wv")
+          continue
         fi
         # A redirection, with the number glued before it, is no word of the command.
         fd=""; n=${#wcmd[@]}
@@ -1903,18 +1959,23 @@ wrap_read() {
         wrap_take || return 1
         case $c in
           '<<<') k="s$wv" ;;
-          '<') [[ $wv =~ $wcat_re ]] && k="b${BASH_REMATCH[2]}" ;;   # bash < <(cat <<'E' ...)
+          '<')
+            if [[ $wv =~ $wcat_re ]]; then k="b${BASH_REMATCH[2]}"   # bash < <(cat <<'E' ...)
+            elif [[ $wv == '<('*')' && ( -z $fd || $fd == 0 ) ]]; then wrap_procsub "${wv:2:${#wv}-3}"; fi ;;   # bash < <(echo x)
+          '>'*) [[ $wv != '>('*')' ]] || wouts+=("$wv") ;;
         esac
         [[ -n $k && ( -z $fd || $fd == 0 ) ]] && win="$k"
         case $c in
           '<'*) [[ -n $fd && $fd != 0 ]] || wlt=1 ;;
           '>'*) [[ ( -n $fd && $fd != 1 ) || $wv == 1 || $wv == /dev/stdout || $wv == /dev/fd/1 ]] || wout=1 ;;
         esac ;;
-      *) i0=$i; wrap_take || return 1; wcmd+=("$wv"); wsrc+=("${s:i0:i-i0}") ;;   # wsrc: each word as written (B60)
+      *) i0=$i; wrap_take || return 1; wcmd+=("$wv"); wsrc+=("${s:i0:i-i0}")   # wsrc: each word as written (B60)
+        [[ $wv != '>('*')' ]] || wouts+=("$wv") ;;
     esac
   done
   wsep=""; [[ -n $win ]] || win="$wfeed"
-  wrap_cmd
+  wrap_cmd || return 1
+  wrap_outs
 }
 
 # A comment starts at a # that begins a word: after a blank, a line start or a metacharacter, as Bash reads it. PowerShell's
@@ -1964,6 +2025,7 @@ fi
 # a lone backslash.
 lower "$raw"
 if [[ $LC == *'director\\'* || $LC == *'\\director'* || $LC == *'.git\\'* || $LC == *'\\.git'* || $LC == *'records\\'* || $LC == *'\\records'* || ( $LC == *director* && $LC == *'state\\'* ) ]]; then vps[${#views[@]}]=${vps[0]:-0}; views+=("${raw//\\\\//}"); fi
+rf_dir=(); rf_out=(); cur_dir=(); cur_out=()   # what git was asked about each folder (B102), kept over the readings
 
 # asks is set once, before the readings: a reason one reading adds stays when a later reading (a bash -c script, a
 # substitution) asks nothing, and a reason two readings name is printed once (ask() checks for it).
@@ -1999,37 +2061,75 @@ block() {
 }
 
 # --- what the human is asked first ------------------------------------------------------------------
-# A push to main or gh-pages, a tag, a GitHub release, a deploy to production and a change of git's settings are the human's to allow, each time. The guard doesn't
+# A push to main or gh-pages, a merge of a pull request, a tag, a GitHub release, a deploy to production and a change of git's settings are the human's to allow, each time. The guard doesn't
 # block them: it answers "ask" (the JSON at the end of this script), which Claude Code shows as its permission prompt, over any allow
 # rule, and the OpenClaw plugin as an approval request. Only the segment's own command is read, never another command's arguments.
 # What the guard can't tell (a variable for a branch, a folder that isn't there) asks too.
 ask_dir="."    # the folder the command is in, after its cd; empty when the guard can't tell
 ask_branch=""  # the branch a checkout or switch earlier in the command goes to
 ask() { local t="${1//[\"\\]/}"; [[ "; $asks; " == *"; $t; "* ]] || asks+="${asks:+; }$t"; }
-ask_cd() { # ask_cd <folder> [from]: sets ask_to to the folder, or to nothing when it isn't there
+# B110: a cd to a folder that isn't there fails, and the shell stays where it was. That folder is kept with a mark, the component
+# cd_lost, which leaves the path's meaning as it is: folder_of reads it for the rules on director/, .git and the approvals' state,
+# and the push rules take a marked folder as one they can't tell. A later cd starts from it and keeps the mark.
+cd_mark=$'\x06'; cd_lost="/$cd_mark/.."
+ask_cd() { # ask_cd <folder> [from]: sets ask_to to the folder, marked when a cd on the way there fails, or to nothing
+  local to="$1" from="${2:-}" m=""
   ask_to=""
-  case $1 in
-    '') ;;
-    /*|[A-Za-z]:*) ask_to="$1" ;;
-    *) [[ -n $2 ]] && ask_to="$2/$1" ;;
+  [[ $from != *"$cd_lost" ]] || { from="${from%"$cd_lost"}"; m="$cd_lost"; }
+  [[ $to != *"$cd_mark"* ]] || { m="$cd_lost"; to="${to//"$cd_mark"\/../.}"; }   # a function's folder (grp_close)
+  case $to in
+    '' | - | '~'* | *'$'* | *'`'* | *$'\x1a'*) return 0 ;;   # home, the folder before, or one a variable names
+    /*|[A-Za-z]:*) ask_to="$to" ;;
+    *) [[ -n $from ]] && ask_to="$from/$to" ;;
   esac
-  [[ -n $ask_to && -d $ask_to ]] || ask_to=""
+  if [[ -n $ask_to && -d $ask_to ]]; then ask_to+="$m"; else ask_to="${from:+$from$cd_lost}"; fi
+}
+# folder_of: sets AD to the folder a relative path is judged from. A marked folder counts only when it is in director/, .git or
+# .godot-director, so a build/ that the command makes itself isn't judged as the project's folder.
+folder_of() {
+  AD="$ask_dir"
+  [[ $AD == *"$cd_lost" ]] || return 0
+  AD="${AD%"$cd_lost"}"; grp_kept "$AD" || AD=""
 }
 cd_to() { # cd_to <folder> <words after cd>: sets ask_to to where that cd goes from the folder; its options (-P, --, -Path) come first
   local from="$1"; shift
   while [[ ${1:-} == -?* ]]; do shift; [[ $1 != -- ]] || { shift; break; }; done
   ask_cd "${1:-}" "$from"
 }
+# B102: what the push rules need of a repository is asked of git once in a run, however many words and readings ask. refs_of <folder>
+# sets RF to its branches and tags, a line each, with the remote's default branch (symbolic-ref only when the list lacks it, which a
+# default branch that was pruned does).
+refs_of() {
+  local k d
+  for ((k = 0; k < ${#rf_dir[@]}; k++)); do
+    [[ ${rf_dir[k]} != "$1" ]] || { RF="${rf_out[k]}"; return 0; }
+  done
+  RF=$'\n'"$(git -C "$1" for-each-ref --format='%(refname) %(symref)' refs/heads refs/tags refs/remotes/origin/HEAD 2>/dev/null)"$'\n'
+  if [[ $RF != *$'\n''refs/remotes/origin/HEAD '* ]]; then
+    d="$(git -C "$1" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null)"
+    [[ -z $d ]] || RF+="refs/remotes/origin/HEAD $d"$'\n'
+  fi
+  rf_dir+=("$1"); rf_out+=("$RF")
+}
+has_ref() { refs_of "$2"; [[ $RF == *$'\n'"$1 "* ]]; } # has_ref <full ref> <folder>
 ask_main() { # ask_main <branch> <folder>: whether it is main, master, gh-pages (GitHub Pages publishes it) or the remote's default branch
   [[ $1 == main || $1 == master || $1 == gh-pages ]] && return 0
-  local d; d="$(git -C "$2" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)"
-  [[ -n $d && $1 == "${d#*/}" ]]
+  refs_of "$2"
+  local d="${RF#*$'\n'refs/remotes/origin/HEAD }"
+  [[ $d != "$RF" ]] || return 1
+  d="${d%%$'\n'*}"
+  [[ -n $d && $1 == "${d#refs/remotes/origin/}" ]]
 }
 ask_current() { # ask_current <folder>: asks when a push of the current branch goes to main, or when the guard can't tell where
-  local b="$ask_branch" up
+  local b="$ask_branch" up k
   if [[ -z $b && -n $1 ]]; then
-    up="$(git -C "$1" rev-parse --abbrev-ref '@{push}' 2>/dev/null)" && b="${up#*/}"
-    [[ -n $b ]] || b="$(git -C "$1" symbolic-ref -q --short HEAD 2>/dev/null)"
+    for ((k = 0; k < ${#cur_dir[@]}; k++)); do [[ ${cur_dir[k]} != "$1" ]] || break; done
+    if ((k < ${#cur_dir[@]})); then b="${cur_out[k]}"
+    else
+      up="$(git -C "$1" rev-parse --abbrev-ref '@{push}' 2>/dev/null)" && b="${up#*/}"
+      [[ -n $b ]] || b="$(git -C "$1" symbolic-ref -q --short HEAD 2>/dev/null)"
+      cur_dir+=("$1"); cur_out+=("$b")
+    fi
   fi
   if [[ -z $b ]]; then ask "push a branch the guard can't name"
   elif ask_main "$b" "${1:-.}"; then ask "push to $b"; fi
@@ -2111,7 +2211,7 @@ ask_deploy() {
   return 0
 }
 ask_segment() {
-  local j=$cw a dir name remote="" sub first="" pos=0 write=0 list=0 make=0 r
+  local j=$cw a dir name remote="" sub first="" pos=0 write=0 list=0 make=0 r merge=0 graph=0
   local -a refs=()
   ((j < m)) || return 0
   case ${v[j]} in
@@ -2122,6 +2222,11 @@ ask_segment() {
     ((j++))
     while ((j < m)) && [[ ${v[j]} == -* ]]; do case ${v[j]} in -R|--repo) ((j += 2)) ;; *) ((j++)) ;; esac; done
     case ${v[j]:-} in
+      pr)   # T382: a merge puts the pull request on its base branch, main as a rule
+        for ((j++; j < m; j++)); do case ${v[j]} in -R|--repo) ((j++)) ;; -*) ;; *) break ;; esac; done
+        [[ ${v[j]:-} == merge ]] || return 0
+        for a in "${v[@]:j+1}"; do [[ $a == --help || $a == --disable-auto ]] && return 0; done
+        ask "merge a pull request" ;;
       release)
         for ((j++; j < m; j++)); do case ${v[j]} in -R|--repo) ((j++)) ;; -*) ;; *) break ;; esac; done
         case ${v[j]:-} in create|new|edit|delete|upload|delete-asset) ask "${v[j]} a GitHub release" ;; esac ;;
@@ -2134,9 +2239,18 @@ ask_segment() {
             -f*|-F*|--field*|--raw-field*|--input*) make=1 ;;
             *releases*) first="change a GitHub release" ;;
             *git/tags*|*git/refs*) first="change a branch or a tag on GitHub" ;;
+            *pulls/*/merge|*pulls/*/merge[/?]*) merge=1 ;;
+            graphql|/graphql|*://*/graphql) graph=1 ;;
+            '$'*|*$'\x1a'*) pos=1 ;;   # a path the guard can't read
           esac
         done
-        ((write || (make && !list))) && [[ -n $first ]] && ask "$first" ;;
+        ((write || (make && !list))) && [[ -n $first ]] && ask "$first"
+        ((write || (make && !list))) && ((merge || (write && pos))) && ask "merge a pull request"
+        if ((graph)); then
+          # the query is quoted text, so it's read in the whole command; one from a file or a variable can't be read
+          [[ $raw =~ mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest ]] && ask "merge a pull request"
+          [[ $real =~ query=[\"\']?(@|\$[\(\{A-Za-z_]) || $real =~ (^|[[:space:]])--input([[:space:]=]) ]] && ask "run a GraphQL query the guard can't read, which may merge a pull request"
+        fi ;;
     esac
     return 0
   fi
@@ -2151,6 +2265,7 @@ ask_segment() {
       *) break ;;
     esac
   done
+  [[ $dir != *"$cd_mark"* ]] || dir=""   # after a failed cd the guard can't tell which repository (B110)
   sub="${v[j]:-}"; ((j++))
   for a in "${v[@]:j}"; do [[ $a == --help || $a == -h ]] && return 0; done
   case $sub in
@@ -2161,7 +2276,7 @@ ask_segment() {
           -b|-B|-c|-C|--create|--force-create|--orphan) ask_branch="${v[j+1]:-}"; break ;;
           --) break ;;
           -*) ;;
-          *) if ask_main "$a" "${dir:-.}" || git -C "${dir:-.}" show-ref -q --verify "refs/heads/$a" 2>/dev/null; then ask_branch="$a"; fi; break ;;
+          *) if ask_main "$a" "${dir:-.}" || has_ref "refs/heads/$a" "${dir:-.}"; then ask_branch="$a"; fi; break ;;
         esac
       done ;;
     push)
@@ -2188,7 +2303,10 @@ ask_segment() {
         elif [[ $name == refs/tags/* ]]; then ask "push the tag ${name#refs/tags/}"
         elif [[ $name == HEAD || $name == @ ]]; then ask_current "$dir"
         elif ask_main "$name" "${dir:-.}"; then ask "push to $name"
-        elif [[ $r != refs/heads/* && $r != *:* ]] && git -C "${dir:-.}" show-ref -q --verify "refs/tags/$r" 2>/dev/null; then ask "push the tag $r"
+        elif [[ $r != refs/heads/* && $r != *:* ]]; then
+          shopt -s nocasematch   # git finds a loose tag in any case on a file system that ignores it
+          ! has_ref "refs/tags/$r" "${dir:-.}" || ask "push the tag $r"
+          shopt -u nocasematch
         fi
       done ;;
     subtree)
@@ -2271,8 +2389,10 @@ dir_hit() {
   [[ -n $dir_root ]] || dir_roots
   case $p in
     /*|[A-Za-z]:*) ;;
-    *) if [[ -z $ask_dir ]]; then [[ $p =~ (^|/)director(/|$) ]]; return; fi
-       case $ask_dir in /*|[A-Za-z]:*) p="$ask_dir/$p" ;; *) p="$PWD/$ask_dir/$p" ;; esac ;;
+    *) folder_of
+       [[ $AD == "$ask_dir" || ! $p =~ (^|/)director(/|$) ]] || return 0   # after a failed cd the name counts too
+       if [[ -z $AD ]]; then [[ $p =~ (^|/)director(/|$) ]]; return; fi
+       case $AD in /*|[A-Za-z]:*) p="$AD/$p" ;; *) p="$PWD/$AD/$p" ;; esac ;;
   esac
   dir_abs "$p"
   dir_in "$dir_root" "${2:-}" && return 0
@@ -2294,7 +2414,7 @@ git_hit() {
   [[ -n $p && $p != -* ]] || return 1
   case $p in
     /*|[A-Za-z]:*|'~'*|'$'*) ;;
-    *) case $ask_dir in ''|/*|[A-Za-z]:*) p="$ask_dir/$p" ;; *) p="$PWD/$ask_dir/$p" ;; esac ;;
+    *) folder_of; case $AD in ''|/*|[A-Za-z]:*) p="$AD/$p" ;; *) p="$PWD/$AD/$p" ;; esac ;;
   esac
   dir_abs "$p"; lower "$DA"; rest="${LC#/}/"
   while [[ -n $rest ]]; do
@@ -2317,7 +2437,7 @@ state_hit() {
   [[ -n $p && $p != -* ]] || return 0
   case $p in
     /*|[A-Za-z]:*|'~'*|'$'*) ;;
-    *) case $ask_dir in ''|/*|[A-Za-z]:*) p="$ask_dir/$p" ;; *) p="$PWD/$ask_dir/$p" ;; esac ;;
+    *) folder_of; case $AD in ''|/*|[A-Za-z]:*) p="$AD/$p" ;; *) p="$PWD/$AD/$p" ;; esac ;;
   esac
   dir_abs "$p"; lower "$DA"
   [[ $LC == *app-di* || $LC == *[*?[]* ]] || return 0
@@ -2358,7 +2478,7 @@ brings() {
     [[ $a == *[\$*?[\`]* ]] && return 0
     b="${a//\\//}"; b="${b%/}"; lower "${b##*/}"
     case $LC in records|state|.app-director|.|..|'') return 0 ;; esac
-    case $b in /*|[A-Za-z]:*) ;; *) b="${ask_dir:-.}/$b" ;; esac
+    case $b in /*|[A-Za-z]:*) ;; *) folder_of; b="${AD:-.}/$b" ;; esac
     [[ -d $b ]] && return 0
   done
   return 1
@@ -2476,6 +2596,29 @@ dir_segment() {
 
 # (B37's check of a variable as a command's name followed by -c or -Command is below, after hang_strip: it walks the text a character at
 # a time, so it reads the command without the bodies nothing runs.)
+
+# B107: fn_run <name> <depth>: judges a called function's body for director/, .git and the approvals' state in the folder of the
+# call (f() { rm a; }; cd director; f). fb_n and fb_s hold each body's segments by name.
+psfn_re='^[[:space:]]*(function|filter)[[:space:]]+([^[:space:]({]+)[^{]*\{(.*)$'
+psbl_re='\{[[:space:]]*((cd|pushd|chdir|set-location|sl)[[:space:]].*)$'
+fn_run() {
+  local name="$1" depth="$2" i w v outs n m cw edir ask_dir="$ask_dir"
+  ((depth < 4)) || block "functions call each other deeper than the guard reads"
+  for ((i = 0; i < ${#fb_n[@]}; i++)); do
+    [[ ${fb_n[i]} == "$name" ]] || continue
+    ((SECONDS < late_s)) || late
+    read -ra w <<<"${fb_s[i]}"
+    n=${#w[@]}
+    seg_words
+    dir_segment
+    case ${v[cw]:-} in
+      cd|pushd|Set-Location|sl|chdir) cd_to "$ask_dir" "${v[@]:cw+1}"; ask_dir="$ask_to" ;;
+      "$name") ;;
+      *) fn_run "${v[cw]:-}" $((depth + 1)) ;;
+    esac
+  done
+  return 0
+}
 
 # --- Credential file reads ------------------------------------------------------------------------
 # Block direct shell reads of .env and .env.<suffix> (not the templates .env.example, .env.sample,
@@ -2683,15 +2826,6 @@ reads_cred_file() {
   done
   return 1
 }
-# PowerShell's names are case-insensitive (GET-CONTENT, Gc), so the matches above are too (B27).
-shopt -s nocasematch
-if reads_cred_file; then
-  echo "App Director: blocked: reading credential files exposes secrets to the AI context." >&2
-  echo "              Use .env.example for documentation; real credentials stay out of AI context." >&2
-  echo "              Any credential read in a conversation must be treated as compromised and rotated." >&2
-  exit 2
-fi
-shopt -u nocasematch
 # gh auth token, gh auth status -t and git credential fill or get print a stored credential. Matched on the decoded words
 # (B39, rdec, below), so a quoted subcommand is seen; a commit message that names them has its quoted text blanked, so it isn't.
 gh_print_re='(^|[^[:alnum:]_./-])gh[[:space:]]+auth[[:space:]]+(token([[:space:]]|$|[;&|)])|status[^;&|]*[[:space:]](-[[:alpha:]]*t[[:alpha:]]*|--show-token)([[:space:]]|$|[;&|)]))'
@@ -2788,6 +2922,83 @@ if [[ $hst == *'$'* && $hst =~ $vsh_pre_re ]]; then
     ((vok && vbs[vk + 1] == vbs[vk])) && [[ ${vbw[vk + 1]} =~ $vsh_opt_re ]] && block "$MSG_SHVAR"
   done
 fi
+
+# B105: text that only names a read is no read: a commit's, tag's or gh message, what echo, printf or Set-Content writes, and a
+# heredoc's body that hang_strip leaves out. That holds only for a command the guard reads in full: every part of it is one of the
+# commands below, which run no text they are given, with no substitution, variable, bracket or comment outside its quotes, and
+# nothing that names a hook. Any other command is judged as it is written.
+# cred_text <text>: sets CT to the text with those strings taken out, and returns 1 when the command isn't one of those.
+cred_text() {
+  local t="$1" out="" q i rest pre seg w0 sb j prev blank
+  local -a st=() segs=() wd=()
+  if [[ $tool == PowerShell ]]; then
+    while [[ $t == *"@'$nl"* ]]; do
+      pre="${t%%"@'$nl"*}"; rest="$nl${t#*"@'$nl"}"   # the line break again, for a body that is left out already
+      [[ $rest == *"$nl'@"* ]] || return 1
+      t="$pre"$'\x07'"${rest#*"$nl'@"}"
+    done
+  fi
+  # each quoted string becomes the word \x06<number>, so a separator inside it splits nothing
+  q='^([^"'"'"']*)('"'"'[^'"'"']*'"'"'|"([^"\\]|\\.)*")(.*)$'
+  while [[ $t =~ $q ]]; do
+    pre="${BASH_REMATCH[1]}"; i="${BASH_REMATCH[2]}"; rest="${BASH_REMATCH[4]}"
+    [[ $pre != *\\ && $pre != *'$' ]] || return 1
+    [[ $i != '"'*[\$\`]* ]] || return 1
+    out+="$pre"$'\x06'"${#st[@]}"$'\x06'; st+=("$i"); t="$rest"
+    ((${#st[@]} < 40)) || return 1
+  done
+  out+="$t"
+  [[ $out != *[\"\'\$\`\(\)\{\}\#]* && $out != *hooks* && $out != *.git[/\\]* ]] || return 1
+  out="${out//>&/>}"
+  rest="${out//&&/;}"; [[ $tool != PowerShell || $rest != *'&'* ]] || return 1   # & runs a quoted name
+  IFS=$';&|\n' read -r -d '' -a segs <<<"$out" || true
+  CT=""
+  for seg in ${segs[@]+"${segs[@]}"}; do
+    read -ra wd <<<"$seg"
+    ((${#wd[@]})) || continue
+    lower "${wd[0]}"; w0="$LC"; blank=""
+    case $w0 in
+      echo | printf | write-output | write-host | set-content | add-content | out-file | ac) blank=all ;;
+      cat | tee | cd | set-location | mkdir | ls | pwd | touch | true | wc | head | tail | grep) ;;
+      git)
+        case ${wd[1]:-} in commit | tag) blank=' -m -am --message ' ;; add | status | log | diff | show) ;; *) return 1 ;; esac ;;
+      gh)
+        case ${wd[1]:-}:${wd[2]:-} in pr:create | pr:edit | pr:comment | issue:create | issue:edit | issue:comment | release:create | release:edit) blank=' -b --body -t --title -n --notes ' ;; *) return 1 ;; esac ;;
+      *) [[ $tool == PowerShell && ${#wd[@]} == 1 && $w0 == [$'\x06\x07']* ]] || return 1; blank=all ;;
+    esac
+    prev=""
+    for ((j = 0; j < ${#wd[@]}; j++)); do
+      sb="${wd[j]}"
+      if [[ $sb == *$'\x06'* ]]; then
+        pre="${sb%%$'\x06'*}"; rest="${sb#*$'\x06'}"; i="${rest%%$'\x06'*}"; rest="${rest#*$'\x06'}"
+        [[ $rest != *$'\x06'* ]] || return 1
+        if [[ $pre != *'>' && $prev != *'>' && ( $blank == all || ( -n $blank && ( ( -z $pre && $blank == *" $prev "* ) || $pre == --message= || $pre == --body= ) ) ) ]]; then
+          sb="$pre Q $rest"
+        else   # a file that is named stays: one a hook runs is no plain file
+          [[ ${st[i]} != *hooks* && ${st[i]} != *.git[/\\]* ]] || return 1
+          sb="$pre${st[i]}$rest"
+        fi
+      fi
+      prev="${wd[j]}"; CT+="$sb "
+    done
+    CT+=";"
+  done
+  return 0
+}
+# PowerShell's names are case-insensitive (GET-CONTENT, Gc), so the matches above are too (B27).
+shopt -s nocasematch
+if reads_cred_file; then
+  cred_hit=1
+  if cred_text "$hst"; then full="$real"; real="$CT"; reads_cred_file || cred_hit=0; real="$full"; fi
+  if ((cred_hit)); then
+    shopt -u nocasematch
+    echo "App Director: blocked: reading credential files exposes secrets to the AI context." >&2
+    echo "              Use .env.example for documentation; real credentials stay out of AI context." >&2
+    echo "              Any credential read in a conversation must be treated as compromised and rotated." >&2
+    exit 2
+  fi
+fi
+shopt -u nocasematch
 
 # The text the rules read (B50) is hbt as code is detect: its quoted strings blanked, and its line breaks as ;.
 hcode="${hbt//$nl/;}"
@@ -3171,7 +3382,7 @@ q="[\\\"']*"
 for vn in ${wrapv[@]+"${wrapv[@]}"}; do visd[vn]=$isdir; done   # B19: and so does cd director && bash -c 'touch x'
 # A command that names a deploy tool of release.md is read for ask_deploy.
 isdep=0; [[ ${LC//[\"\'\\]/} =~ (vercel|netlify|(^|[^[:alnum:]_.-])(vc|ntl)[[:space:]]) ]] && isdep=1
-gh_pre=0; [[ ${real//[\"\'\\]/} =~ (^|[^[:alnum:]_.-])gh[[:space:]] ]] && gh_pre=1
+gh_pre=0; [[ ${real//[\"\'\\]/} =~ (^|[^[:alnum:]_.-])[Gg][Hh](\.[Ee][Xx][Ee])?[[:space:]] ]] && gh_pre=1
 # T334: a command that names records.sh (quotes removed, in any case) is read for the records.sh rule below, whatever runs it
 # (./tools/records.sh approve has no bash in front).
 isrec=0; [[ $bare_g =~ [Rr][Ee][Cc][Oo][Rr][Dd][Ss]\.[Ss][Hh] ]] && isrec=1
@@ -3204,7 +3415,7 @@ if ((!isgit)) && { [[ $real == *'$('* || ( $tool != PowerShell && ( $real == *'`
       if ((${#views[@]} >= 64)); then ((isdir)) && block "$MSG_SUBS"; break; fi
       c="${subc[vn]}"; c="${c#"${c%%[![:space:]]*}"}"; c="${c%"${c##*[![:space:];]}"}"
       vdep[${#views[@]}]=${vdep[vi]:-0}; vcov[${#views[@]}]=${vcov[vi]:-0}; vpx[${#views[@]}]=${vpx[vi]:-0}; vps[${#views[@]}]=${vps[vi]:-0}; vhang[${#views[@]}]=1
-      if ((isdir)); then vhang[${#views[@]}]=0; subv[vn]=${#views[@]}; jesc "$c"; c="$je"; fi
+      if ((isdir)) || [[ $gh_pre == 1 && $c == *merge* ]]; then vhang[${#views[@]}]=0; subv[vn]=${#views[@]}; jesc "$c"; c="$je"; fi   # T382: a merge in $(...) asks too
       views+=("$c")
     done
   fi
@@ -3630,7 +3841,7 @@ outre='^(/|~|[A-Za-z]:|\$[A-Za-z_{])|(^|/)\.\.(/|$)'
 dotsre='(^|/)\.\.(/|$)'
 IFS=';&|' read -r -d '' -a gsegs <<<"$fcode" || true
 ask_dir="${vdir[vi]-.}"; ask_branch=""   # each reading starts in the same folder, a substitution's in its command's (B15)
-sdir=(); grp_new; win=""; wlast=""
+sdir=(); grp_new; win=""; wlast=""; fb_n=(); fb_s=(); psf=""; psd=0
 for gs in "${gsegs[@]}"; do
   ((SECONDS < late_s)) || late   # a short command can hold hundreds of segments that each start git (ask_current)
   # In a git command, an unquoted brace expansion ({a,b} or {a..b}) or $IFS spells a word the parsing
@@ -3651,6 +3862,23 @@ for gs in "${gsegs[@]}"; do
     for ((k = 0; k < ${#gopen}; k++)); do grp_open '('; done
   fi
   ask_dir="$gdir"
+  # B107: PowerShell's function and script block. The body is kept for its call, and a cd inside a block into one of the human's
+  # folders moves what follows: the guard can't tell whether the block runs.
+  if ((${vps[vi]:-0} && isdir)); then
+    shopt -s nocasematch
+    if [[ $gt =~ $psfn_re ]]; then psf="${BASH_REMATCH[2]}"; psd=0; gs="{${BASH_REMATCH[3]}"; gt="$gs"; fi
+    if [[ -n $psf ]]; then
+      k="${gs//[^\{]/}"; psd=$((psd + ${#k})); k="${gs//[^\}]/}"; psd=$((psd - ${#k}))
+      fb_n+=("$psf"); fb_s+=("${gs//[\{\}]/ }")
+      ((psd > 0)) || psf=""
+    fi
+    if [[ $gt =~ $psbl_re ]]; then
+      read -ra w <<<"${BASH_REMATCH[1]//[\{\}\"\']/ }"
+      cd_to "$ask_dir" "${w[@]:1}"
+      [[ -z $ask_to ]] || ! grp_kept "${ask_to%"$cd_lost"}" || ask_dir="$ask_to"
+    fi
+    shopt -u nocasematch
+  fi
   # the folder each substitution in this segment runs in (B15); one in PowerShell moves it too (B101)
   while [[ $gt == *$'\x1a'* ]]; do
     gt="${gt#*$'\x1a'}"; k="${gt%%$'\x1b'*}"; sdir[k]="$ask_dir"
@@ -3658,6 +3886,11 @@ for gs in "${gsegs[@]}"; do
   done
   gs_braced="$gs"   # tool_run reads the braces, which the next line blanks
   gs="${gs//$brackets/ }"
+  if ((${#gk[@]} && isdir)); then
+    for ((k = 0; k < ${#gk[@]}; k++)); do
+      [[ ${gk[k]} != 'f '* ]] || { fb_n+=("${gk[k]#f }"); fb_s+=("$gs"); }
+    done
+  fi
   read -ra w <<<"$gs"
   n=${#w[@]}; k=0
   ((isgit)) && subst_segment
@@ -3715,6 +3948,7 @@ for gs in "${gsegs[@]}"; do
   sd="$ask_dir"
   if [[ -n $edir ]]; then ask_cd "$edir" "$sd"; ask_dir="$ask_to"; fi   # env -C moves this command only
   ((isdir)) && dir_segment
+  ((${#fb_n[@]} == 0)) || fn_run "${v[cw]:-}" 0
   ask_segment
   [[ -z $edir ]] || ask_dir="$sd"
   gdir="$ask_dir"

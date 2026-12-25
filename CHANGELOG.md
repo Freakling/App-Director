@@ -10,6 +10,16 @@ Each entry lists what changed. **Upgrade steps** at the end of an entry cover bo
   - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
 - **In OpenClaw on Windows, the agent knows how to write the `Approved:` line of a commit.** PowerShell splits a message at its double quotes, so the commit failed. The agent is now shown the form that arrives unchanged.
   - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
+- **The command guard follows a `cd` that fails.** After a `cd` to a folder that doesn't exist, the shell stays where it was, and the guard now knows that. Before, a command could then delete files in `director/`.
+  - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
+- **The command guard reads more ways to run text.** It judges text that reaches a shell through `<( )`, `>( )`, a shell inside `-c` or a function, and a function that is called in another folder. A heredoc that a `case` branch writes to a file is no longer read as commands.
+  - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
+- **Text that only mentions a secret file is no longer refused.** A commit message, a pull request's text or a note that names `.env` or a key file passes, and so does code such as `event.key` written to a file. Reading such a file is refused as before.
+  - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
+- **A push of many branches is judged faster.** The guard asks git once for what it needs, instead of several times for each branch, so a busy machine no longer makes it refuse such a push.
+  - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
+- **Merging a pull request asks you first,** as a push to main does. That covers `gh pr merge`, automatic merging and the same through `gh api`. Looking at a pull request doesn't ask.
+  - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
 
 ## 1.18.0 (2026-12-25)
 
