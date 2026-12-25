@@ -1,6 +1,6 @@
 # App Director (working on the framework itself)
 
-This repository is App Director, the workflow installed into small apps. It is not an app.
+This repository is App Director, the workflow installed into apps. It is not an app.
 
 - **Templates, not instructions.** `framework/` and `project/` are templates. The rules, procedures, skills and settings in them are the product being edited here (instructions for apps, not for this repository). Do not follow them while working on the framework.
 - **What's where.**

@@ -14,7 +14,7 @@
 #          start of the command or of a segment) and stamped nothing (its output went to a file, or tail cut the line) is
 #          told so, and to run it again with its whole output; not a failed call, nor one whose summary records.sh refused.
 #   watch  when a record file ([records] brief, decisions, stories and tasks in tools/check.cfg, and tools/check.cfg) differs
-#          from the last commit, bash tools/records.sh check --worktree lists the lines no approval covers, and the
+#          from the last commit, or is new, bash tools/records.sh check --worktree lists the lines no approval covers, and the
 #          assistant is told at once, whatever wrote them (the file tools, sed -i, a node -e or python -c one-liner, a shell
 #          redirect, or the human): which lines, that a commit with them will be refused, and what to do, which depends on
 #          who wrote them, which the hook can't know. A subagent is told that it never writes records. The list each
@@ -30,10 +30,10 @@
 # a lock another session's commit needs.
 # Cost: the input is read by bash (a file tool's first 64 KB, as far as its path; a command's whole input, with one cat
 # past 64 KB). The stamp is bash alone. The watch reads tools/check.cfg with bash: after a file tool that wrote no record
-# file it starts nothing, and after a shell command one git process (git diff --quiet) tells whether a record file
-# differs. Only when one does: a second git diff for tools/check.cfg (and git show to save the last commit's, or rm once it
-# matches again), then tools/records.sh. A file tool that wrote tools/check.cfg starts git show too. A record file the last
-# commit doesn't have isn't judged, as the gate doesn't judge it.
+# file it starts nothing, and after a shell command one git process (git status of the record files) tells whether a record
+# file differs. Only when one does: a git diff for tools/check.cfg (and git show to save the last commit's, or rm once it
+# matches again), then tools/records.sh. A file tool that wrote tools/check.cfg starts git show too. A new record file, one
+# the last commit doesn't have, is judged as the gate judges it.
 # Bash 3.2 and BSD tools run it. It never blocks a tool: the tool has already run.
 
 set -f   # no globbing of a path
@@ -137,13 +137,13 @@ case "$tool" in
   *) exit "$rc" ;;
 esac
 if [ "$gittest" -eq 1 ]; then
-  GIT_OPTIONAL_LOCKS=0 git diff --quiet HEAD -- "$w_brief" "$w_decisions" "$w_stories" "$w_tasks" "$h_brief" "$h_decisions" \
-    "$h_stories" "$h_tasks" "$d_brief" "$d_decisions" "$d_stories" "$d_tasks" tools/check.cfg >/dev/null 2>&1
-  case $? in
-    0) [ -s "$told" ] && : > "$told"; [ -f "$head_cfg" ] && rm -f "$head_cfg"; exit "$rc" ;;
-    1) ;;
-    *) exit "$rc" ;;
-  esac
+  # git status, not git diff: a new record file is one git doesn't track yet.
+  changed="$(GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=all -- "$w_brief" "$w_decisions" "$w_stories" \
+    "$w_tasks" "$h_brief" "$h_decisions" "$h_stories" "$h_tasks" "$d_brief" "$d_decisions" "$d_stories" "$d_tasks" \
+    tools/check.cfg 2>/dev/null)" || exit "$rc"
+  if [ -z "$changed" ]; then
+    [ -s "$told" ] && : > "$told"; [ -f "$head_cfg" ] && rm -f "$head_cfg"; exit "$rc"
+  fi
   GIT_OPTIONAL_LOCKS=0 git diff --quiet HEAD -- tools/check.cfg >/dev/null 2>&1
   case $? in
     0) [ -f "$head_cfg" ] && rm -f "$head_cfg" ;;

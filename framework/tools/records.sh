@@ -25,7 +25,8 @@
 #                                            the gate: the protected changes no approval covers, in the index (the default)
 #                                            or the working tree, against HEAD; exit 1 when there are any
 #   bash tools/records.sh trailer            the Approved: line or lines the staged commit's message needs
-#   bash tools/records.sh message <file>     the commit-msg hook: refuses a message that lacks one of them
+#   bash tools/records.sh message <file>     the commit-msg hook: refuses a message that lacks one of them, and during a merge
+#                                            judges the merge first, as check does
 #   bash tools/records.sh report [<since>]   the Approved: lines of the commits in <since>..HEAD (the last 20 by default),
 #                                            and the proposed items
 #
@@ -53,9 +54,10 @@
 # merge bases with HEAD. With no common ancestor, or when the other commit is an ancestor of HEAD, nothing is free.
 # An approval binds a line's file and text, not its place in the file.
 #
-# A record file HEAD doesn't have isn't judged, so onboarding's first commit passes. Two files are, against an empty one,
-# once a commit up to HEAD had this script, since they can be added or added back later: the stories (Last validated:
-# never is free) and tools/check.cfg (comments and default values are free).
+# A record file HEAD doesn't have isn't judged in the commit that brings this script, so onboarding's first commit and an
+# upgrade pass. Once a commit up to HEAD had this script, it is judged against an empty file, since any of them can be
+# added, removed and added back later, or come at a path [records] was moved to (in the stories Last validated: never is
+# free, in tools/check.cfg comments and default values are).
 #
 # An approval covers a commit while its summary's stored text still has the approved hash (of the text, the id and the
 # registration time), the approval is no older than the summary, it isn't withdrawn, and it isn't used: no commit
@@ -65,10 +67,12 @@
 # the commit; any other covers nothing in this commit.
 # State: .app-director/state/records/.
 # Limits: the gate judges commits made with git commit. Commands that commit without the pre-commit hook (git cherry-pick,
-# git revert, git rebase, git am), a commit made with --no-verify and a prototype checkout aren't judged, nor is a merge
-# git merge or git pull completes by itself (no pre-commit hook runs; whatever -X theirs or a merge=union attribute chose
-# passes). A merge trusts the commits it brings: lines in a commit made without the hooks (a stash, for one) pass when it
-# is merged. It is a safety net, not a lock: the state lives in the working copy, so an approval forged on purpose from
+# git revert, git rebase, git am), a commit made with --no-verify and a prototype checkout aren't judged. A merge git merge
+# or git pull completes by itself runs no pre-commit hook, so the commit-msg hook judges it (message); one that only
+# moves the branch forward makes no commit and isn't judged, nor is one made with --no-verify. A merge trusts the commits
+# it brings: lines in a commit made without the hooks (a stash, for one) pass when it is merged. A commit that moves a
+# [records] path is judged at the path the last commit's settings name, not at the new one.
+# It is a safety net, not a lock: the state lives in the working copy, so an approval forged on purpose from
 # the same account can't be ruled out. A summary file is read only from inside the repository, and report's <since>
 # can't start with -, so neither can read or write a file elsewhere through git.
 # Exit codes: 0 = passes or done · 1 = refused (the reason is printed) · 3 = couldn't run
@@ -204,6 +208,7 @@ function rs(s) { sub(/[ \t\r]+$/, "", s); return s }
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
 function loadblobs(   r, hdr, f, size, got, line, n) {
   if (reqf == "" || blobf == "") return
+  BINMODE = 1   # on Windows awk drops the CR of a CRLF line otherwise, and the count of bytes below runs into the next blob
   split("", f)
   while ((getline r < reqf) > 0) {
     if ((getline hdr < blobf) <= 0) break
@@ -816,7 +821,9 @@ analyse() {
   if [ "$scope" = staged ]; then
     names="$(git -c core.quotePath=false diff --cached --name-status --no-renames HEAD -- "$p_brief" "$p_decisions" "$p_stories" "$p_tasks" tools/check.cfg 2>/dev/null)"
   else
-    names="$(git -c core.quotePath=false diff --name-status --no-renames HEAD -- "$p_brief" "$p_decisions" "$p_stories" "$p_tasks" tools/check.cfg 2>/dev/null)"
+    # A new record file isn't shown by git diff before it is added.
+    names="$(git -c core.quotePath=false diff --name-status --no-renames HEAD -- "$p_brief" "$p_decisions" "$p_stories" "$p_tasks" tools/check.cfg 2>/dev/null
+      git -c core.quotePath=false ls-files -o --exclude-standard -- "$p_brief" "$p_decisions" "$p_stories" "$p_tasks" tools/check.cfg 2>/dev/null | sed "s/^/A$tab/")"
   fi
   [ -n "$names" ] || return 0
   g=0
@@ -828,11 +835,10 @@ analyse() {
     while IFS= read -r b; do [ -n "$b" ] && pairs="$pairs$m$tab$b$tab$g$nl"; done <<< "$bases"
   done
   while IFS="$tab" read -r st p; do
-    case "$st" in
-      "") continue ;;
-      A) # a record file HEAD doesn't have isn't judged, but for the two that can be added later, once the gate is in its history
-        case "$p" in "$p_stories"|tools/check.cfg) gate_known || continue ;; *) continue ;; esac ;;
-    esac
+    [ -n "$st" ] || continue
+    if [ "$st" = A ]; then # a record file HEAD doesn't have is judged against an empty one, once the gate is in its history
+      gate_known || continue
+    fi
     changes="$changes$st$tab$p$nl"
     req="${req}HEAD:$p$nl"
     [ "$scope" = staged ] && [ "$st" != D ] && req="$req:$p$nl"
@@ -1101,6 +1107,11 @@ cmd_message() {
   in_prototype && exit 0
   msg_file="$(abs_path "$1")"
   read_settings
+  # A merge git completes itself runs no pre-commit hook, and MERGE_HEAD is there by the time this hook runs.
+  if [ -n "$mheads" ] && ! analyse check staged; then
+    say "the merge is still open: finish it with git commit once the lines are approved, or drop it with git merge --abort."
+    exit 1
+  fi
   analyse message staged
   exit $?
 }

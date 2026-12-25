@@ -4,9 +4,71 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T68 · B18 · R1
+**Next IDs:** T70 · B26 · R1
 
 ## Queue
+
+### B25 · A command piped into a shell, and a cd in a function or a case, get past the command guard · done · M · agent · med
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, tests/openclaw-plugin.mjs, CHANGELOG.md
+- Repro: give the command guard `echo 'git push --force' | bash`, `f() { cd director; rm notes.md; }; f`, `case x in x) cd director; rm notes.md;; esac`, `sudo -u x git rebase main`, or the PowerShell command `(cd director); Remove-Item notes.md` → expected: refused / actual: they passed
+- Source: Director-Driven-Development B101
+- Brief: Scope › Planned framework changes
+
+### T69 · In OpenClaw: a workspace for temporary files, no memory, and programs the agents can find · done · L · agent · high
+- Touches: framework/.openclaw/setup.mjs, doctor.mjs, openclaw.mjs, programs.mjs, plugin/core.js and plugin/index.js, ONBOARDING.md, README.md, PRIVACY.md, tests/openclaw-plugin.mjs, tests/openclaw-scripts.mjs, CHANGELOG.md
+- Done when: setup fills each project agent's workspace with short files of ours, keeps a file that is already there, and turns off OpenClaw's instruction files and memory search for these agents only (test) · the agents are told that temporary files go in their workspace and everything of the app in the project (test) · setup finds the programs the workflow and the app's stack need, lists them with their folders, and saves the folders for these agents, keeping any already set (test) · the doctor names a program an agent can't run, a leftover first-run file and a setting that differs, each with its fix (test) · onboarding shows the user the programs and has them confirm (check) · in a real OpenClaw with default settings and only Windows' own PATH, an agent runs `bash tools/records.sh`, puts a temporary script in its workspace and leaves git status clean (check) · the selftest passes (check)
+- Source: Director-Driven-Development T385
+- Brief: Scope › Planned framework changes
+- Stories: none
+
+### B24 · A long script outlasts the command guard and runs unjudged · done · M · agent · high
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
+- Repro: give the command guard a 17 KB `bash <<'E'` body with many `$(...)` that ends in `git push --force` → expected: refused within the hook's 10 seconds / actual: no answer after 25 s, and a hook that times out blocks nothing
+- Source: Director-Driven-Development B100
+- Brief: Scope › Planned framework changes
+
+### B23 · A `<<E` in a commit message hides the commands after it from the command guard · done · S · agent · high
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
+- Repro: give the command guard `git commit -m 'see <<E'`, then the line `git push --force`, then the line `E` → expected: refused / actual: it passed as a heredoc's text
+- Source: Director-Driven-Development B99
+- Brief: Scope › Planned framework changes
+
+### T68 · The README says App Director is for apps of any size · done · XS · agent
+- Touches: README.md, CLAUDE.md, CHANGELOG.md
+- Done when: neither calls it a workflow for small apps (check) · the selftest passes (check)
+- Source: the director, in Director-Driven-Development
+- Brief: none
+- Stories: none
+
+### B22 · A cd inside parentheses moves the commands after them in the command guard · done · S · agent · med
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
+- Repro: give the command guard `(cd src && ls); rm director/notes.md` → expected: refused / actual: it passed; and `(cd director && ls); rm src/a` → expected: passes / actual: refused
+- Source: Director-Driven-Development B98
+- Brief: Scope › Planned framework changes
+
+### B21 · In OpenClaw, a path that ends in `</arg_value>>` passes the file guards · done · S · agent · high
+- Touches: framework/.openclaw/plugin/core.js, tests/openclaw-plugin.mjs, CHANGELOG.md
+- Repro: in OpenClaw, have a session write `product/brief.md</arg_value>>` or read `.env</arg_value>>` → expected: refused, as without the ending / actual: OpenClaw strips the ending after the plugin has judged the path, so the brief was changed and the credentials were shown (run in OpenClaw 2026.12.16)
+- Source: Director-Driven-Development B94
+- Brief: Scope › Planned framework changes
+
+### B20 · The command guard misses a wrapper inside a heredoc a shell runs · done · M · agent · high
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
+- Repro: give the command guard `bash <<'E'` with `bash -c 'git push --force'` as its body, `bash <<< 'git push --force'`, `(cd src && ls); bash -c 'rm director/notes.md'` or `cd -- director && rm notes.md` → expected: refused / actual: they passed; and `rm build/*/*/*` → expected: passes / actual: refused as the approvals' folder
+- Source: Director-Driven-Development B96
+- Brief: Scope › Planned framework changes
+
+### B19 · The guard of director/ and .git misses a shell's heredoc, and a cd before bash -c · done · S · agent · low
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
+- Repro: give the command guard `bash <<'EOF'` with `rm director/notes.md` as its body, or `cd director && bash -c 'rm notes.md'` → expected: refused / actual: both passed; for `.git` only the second one did
+- Source: Director-Driven-Development B91
+- Brief: Scope › Planned framework changes
+
+### B18 · Ways past the approval gate that the review of SaaSAllTheThings' copy found · done · M · agent · med
+- Touches: framework/tools/records.sh, framework/.githooks/commit-msg, framework/.claude/hooks/guard-protected.sh, framework/.claude/hooks/guard-commands.sh, framework/.claude/hooks/record-watch.sh, ONBOARDING.md, selftest.sh, CHANGELOG.md
+- Repro: (1) remove TASKS.md once its items are done or proposed, commit, and add it back with new `todo` items; (2) change a `proposed` item's outcome on a branch while main makes it `todo`, and merge without a conflict; (3) write `.app-director/state/records/S1.approval` in another worktree with the file tool; (4) `cd .app-director/state && cp x records/S1.approval`; (5) `if git fetch; then git cherry-pick abc123; fi`; (6) `bash <<'E'` with `bash tools/rec*.sh approve S1` as its body; (7) remove record-paths.sh and edit the decisions; (8) on Windows, change the line endings of the decisions to CRLF beside another record file → expected: 1 to 7 refused, 8 free / actual: 1 to 7 passed, and 8 was refused for lines that hadn't changed
+- Source: Director-Driven-Development B92
+- Brief: Scope › Planned framework changes
 
 ### B17 · A model can rewrite the check it is tested with, and setup reads a broken OpenClaw config as empty · done · S · agent · med
 - Touches: framework/.openclaw/plugin/core.js, framework/.openclaw/setup.mjs, tests/openclaw-plugin.mjs, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md

@@ -8,8 +8,10 @@
 # `bash tools/records.sh trailer` prints the lines. Once a commit that names an approval is in the history, the approval
 # covers nothing more. A line in a comment (#) doesn't count. Nothing is asked during a cherry-pick, a revert or a
 # rebase, in a prototype, or when no line an approval covers is staged; during a merge, a change the other parent
-# brought (against its merge base with HEAD) doesn't count. The logic is tools/records.sh's (message). When the install manifest lists tools/records.sh and it is
-# gone, the commit is refused.
+# brought (against its merge base with HEAD) doesn't count. A merge git completes by itself runs this hook and no
+# pre-commit hook, so during a merge the record lines are judged here too: text the other branch could change freely (an
+# item still proposed there) needs an approval where it lands in an item this branch approved. The logic is
+# tools/records.sh's (message). When the install manifest lists tools/records.sh and it is gone, the commit is refused.
 
 if [ ! -f tools/records.sh ]; then
   grep -qE '(^|[[:space:]])tools/records\.sh[[:space:]]*$' .app-director/manifest 2>/dev/null || exit 0

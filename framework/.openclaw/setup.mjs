@@ -2,19 +2,23 @@
 //
 //   node .openclaw/setup.mjs [--agent <id>]           prints what it would change and the commands, and changes nothing
 //   node .openclaw/setup.mjs [--agent <id>] --apply   runs those commands
+//   node .openclaw/setup.mjs [--agent <id>] --workspaces   only makes the agents' workspaces, the first of those commands
 //
 // Run it as the user OpenClaw runs as. The OpenClaw config belongs to that user: ask them which of the two they want.
 // It installs the App Director plugin and gives the project four agents: <id>, which you talk to, and <id>-builder,
-// <id>-reviewer and <id>-researcher, which it starts. Each has the project as its cwd and a workspace outside it, where
-// OpenClaw keeps its own files. Agents and settings it doesn't name stay as they are.
+// <id>-reviewer and <id>-researcher, which it starts. Each has the project as its cwd and a workspace outside it, a
+// folder for its temporary files only. OpenClaw's own instruction files and memory search are off for these four, and they
+// get the folders of the programs the workflow and the app's stack need. Agents and settings it doesn't name stay as they are.
+// --also <name,name> looks for more programs the app uses.
 // --openclaw <openclaw.mjs> names the program when `openclaw` isn't on the PATH.
 import fs from "node:fs";
 import path from "node:path";
-import { ROOT, commandLine, json, openclaw, options, slash, stateDir } from "./openclaw.mjs";
-import { agentId } from "./plugin/core.js";
+import { ROOT, WORKSPACE_FILES, commandLine, inside, json, openclaw, options, slash, stateDir } from "./openclaw.mjs";
+import { agentId, expandHome } from "./plugin/core.js";
+import { findPrograms } from "./programs.mjs";
 
-const opt = options(["agent", "openclaw"], ["apply"]);
-const run = (args) => openclaw(args, { program: opt.openclaw });
+const opt = options(["agent", "openclaw", "also"], ["apply", "workspaces"]);
+const run = (args, timeout) => openclaw(args, { program: opt.openclaw, timeout });
 const stop = (text) => { console.error(`setup: ${text}`); process.exit(1); };
 
 if (!run(["--version"]).ok) stop("openclaw didn't start. Install it, or name it with --openclaw <path to openclaw.mjs>.");
@@ -25,7 +29,6 @@ if (!unset && json(got) === null) stop(`OpenClaw can't read its config. openclaw
 const agents = json(got) ?? {};
 const entries = agents.entries ?? {};
 const same = (a, b) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
-const inside = (file) => { const rel = path.relative(ROOT, path.resolve(file)); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
 const isRole = (id) => /-(builder|reviewer|researcher)$/.test(agentId(id));
 // The key an agent has in the config, which may spell its id in another case.
 const keyOf = (id) => Object.keys(entries).find((k) => agentId(k) === id) ?? id;
@@ -45,8 +48,32 @@ const workspace = (name) => {
   const now = entryOf(name)?.workspace;
   return now && !inside(now) ? slash(now) : slash(path.join(stateDir(), `workspace-${name}`));
 };
-const base = (name) => ({ workspace: workspace(name), cwd: slash(ROOT), sandbox: { mode: "off" } });
-const asks = { exec: { mode: "ask" } };   // OpenClaw asks about a command that isn't on its allowlist
+// Our own short files, so that OpenClaw makes none. A file that is there stays as it is.
+function makeWorkspace(name) {
+  const dir = path.resolve(expandHome(workspace(name))), kept = [];
+  const about = `# Temporary files of ${name}
+
+This folder is for temporary files only. The project is in ${slash(ROOT)}, with its instructions (AGENTS.md) and all its records. Nothing about the project is kept here.
+
+App Director made this file. Keep it: OpenClaw makes files of its own when it is gone.
+`;
+  fs.mkdirSync(dir, { recursive: true });
+  for (const f of WORKSPACE_FILES) {
+    const text = f === "AGENTS.md" ? about : `# ${f.slice(0, -3)}\n\nSee AGENTS.md in this folder. App Director made this file, so that OpenClaw makes none of its own.\n`;
+    try { fs.writeFileSync(path.join(dir, f), text, { flag: "wx" }); } catch (e) { if (e.code !== "EEXIST") throw e; kept.push(f); }
+  }
+  console.log(`  ${slash(dir)}${kept.length ? ` (already there, and kept: ${kept.join(", ")})` : ""}`);
+}
+const makeWorkspaces = () => { console.log("The agents' workspaces, for their temporary files:"); [id, ...roles].forEach(makeWorkspace); };
+if (opt.workspaces) { makeWorkspaces(); process.exit(0); }
+
+// The folders an agent has already stay, and so do those of all agents when it has none of its own.
+const everyone = json(run(["config", "get", "tools", "--json"]))?.exec?.pathPrepend ?? [];
+const setFor = (name) => entryOf(name)?.tools?.exec?.pathPrepend ?? everyone;
+const { found, folders } = findPrograms([...new Set([id, ...roles].flatMap(setFor))], opt.also?.split(",").filter(Boolean));
+const base = (name) => ({ workspace: workspace(name), cwd: slash(ROOT), sandbox: { mode: "off" }, contextInjection: "never", memory: { search: { enabled: false } } });
+// OpenClaw asks about a command that isn't on its allowlist, and looks for programs in these folders first.
+const asks = { exec: { mode: "ask", ...(folders.length ? { pathPrepend: folders } : {}) } };
 const reads = ["read", "ls", "exec", "process", "view_image", "pdf"];
 const patch = {
   agents: {
@@ -63,6 +90,7 @@ const file = path.join(ROOT, ".app-director", "state", "openclaw-config.json");
 fs.mkdirSync(path.dirname(file), { recursive: true });
 fs.writeFileSync(file, JSON.stringify(patch, null, 2) + "\n");
 
+const own = ["--agent", id, "--workspaces", ...(opt.openclaw ? ["--openclaw", slash(opt.openclaw)] : [])];
 const steps = [
   ["plugins", "install", slash(path.join(ROOT, ".openclaw", "plugin")), "--force", "--accept-capabilities"],
   ["config", "patch", "--file", slash(file), "--dry-run"],
@@ -70,14 +98,19 @@ const steps = [
 ];
 console.log(`The project's agent in OpenClaw: ${id}${entryOf(id) ? "" : " (new)"}, with ${roles.join(", ")}.`);
 console.log("--accept-capabilities lets the plugin read your messages to these agents, which is how it sees you type an approval.\n");
+console.log("The programs these agents use, and where they are on this machine:\n");
+for (const p of found) console.log(`  ${p.name}: ${p.file ? slash(p.file) : `${p.optional ? "not found, and optional" : "NOT FOUND, and needed: install it, then run this again"} (${p.get})`}`);
+console.log("\nOpenClaw may not know all these folders, so the config change names them for these agents (pathPrepend).\n");
 console.log(`The config change, in ${slash(path.relative(ROOT, file))}:\n${JSON.stringify(patch, null, 2)}\n`);
 if (!opt.apply) {
   console.log("Nothing is changed yet. Run these as the user OpenClaw runs as:\n");
+  console.log(`  ${commandLine([".openclaw/setup.mjs", ...own], "node")}`);
   for (const s of steps) console.log(`  ${commandLine(s)}`);
 } else {
+  makeWorkspaces();
   for (const s of steps) {
     console.log(`> ${commandLine(s)}`);
-    const r = run(s);
+    const r = run(s, 300000); // a plugin install that is cut off leaves a lock, which holds up the next one for minutes
     if (!r.ok) stop(`this failed, and the steps after it didn't run:\n${(r.out + r.err).trim().slice(-1500)}`);
   }
   console.log("\nDone. One step is left to you, since it stops what other agents are doing:\n");

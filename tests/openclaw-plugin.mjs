@@ -16,7 +16,7 @@ fs.cpSync(plugin, home, { recursive: true });
 // Never the user's own OpenClaw, and not inside the plugin's folder, which is guarded by itself.
 const claw = fs.mkdtempSync(path.join(os.tmpdir(), "adir-claw-"));
 process.env.OPENCLAW_STATE_DIR = claw;
-const { agentOf, agentsOf, confirmOwner, fromPerson, judge, mayBuild, noteSession, projectOf, recordMessage, sessionContext, patchPaths, skillTriggers, readsOnly, runGuard, watchResult } = await import(pathToFileURL(path.join(home, "core.js")));
+const { agentOf, agentsOf, confirmOwner, fromPerson, judge, mayBuild, noteSession, projectOf, readings, recordMessage, sessionContext, patchPaths, skillTriggers, readsOnly, runGuard, watchResult } = await import(pathToFileURL(path.join(home, "core.js")));
 
 let failed = 0;
 const check = (name, pass, detail) => {
@@ -48,6 +48,9 @@ const cases = [
   ["and the one that adds director/ui/", false, ["exec", { command: 'bash "$ADIR/install.sh" --director-ui .' }]],
   ["also in a subagent", true, ["exec", { command: "git reset --hard" }, { sessionKey: "agent:ddd:subagent:1" }], "blocked"],
   ["a workdir in the project passes", false, ["exec", { command: "git status", workdir: "product" }]],
+  ["text piped into a shell is judged as its script", true, ["exec", { command: "echo 'git push --force' | bash" }], "force-push"],
+  ["and a script file's input is data", false, ["exec", { command: "echo hi | bash tools/x.sh" }]],
+  ["a cd in parentheses moves what PowerShell runs after it", process.platform === "win32", ["exec", { command: "(cd director); rm notes.md" }], "director/"],
   ["the guard reads the workdir", true, ["exec", { command: "cat approvals", workdir: ".app-director/state/records" }], "blocked"],
   ["an env that redirects git is refused", true, ["exec", { command: "git status", env: { GIT_DIR: "x" } }], "GIT_DIR"],
   ["another env passes", false, ["exec", { command: "git status", env: { CI: "1" } }]],
@@ -64,6 +67,20 @@ const cases = [
   ["nor from inside it", true, ["exec", { command: "cp ../x hooks/pre-commit", workdir: ".git" }], ".git"],
   ["another framework's test results are never written", true, ["write", { path: path.join(claw, "godot-director", "models.json"), content: "{}" }], "setup"],
   ["nor by a command either", true, ["exec", { command: "echo {} > ~/.openclaw/godot-director/models.json" }], "setup"],
+  // OpenClaw drops a stray </arg_value>> at a path's end, after the plugin has judged the call.
+  ["a stray </arg_value>> after a path doesn't hide the brief", true, ["write", { path: "product/brief.md</arg_value>>", content: "x" }], "blocked"],
+  ["nor director/", true, ["write", { path: "director/x.txt</arg_value>>", content: "x" }], "director/"],
+  ["nor director/ itself, behind an @", true, ["edit", { path: "@director</arg_value>>" }], "director/"],
+  ["nor .env", true, ["read", { path: ".env</arg_value>>" }], "credentials"],
+  ["nor OpenClaw's settings", true, ["write", { path: "~/.openclaw/openclaw.json</arg_value>>>", content: "{}" }], "setup"],
+  ["nor a flag at a command's end", true, ["exec", { command: "git reset --hard</arg_value>>" }], "blocked"],
+  ["nor a file at one", true, ["exec", { command: "cat .env</arg_value>>" }], "blocked"],
+  ["nor a command's workdir", true, ["exec", { command: "cat approvals", workdir: ".app-director/state/records</arg_value>>" }], "blocked"],
+  ["nor one in director/", true, ["exec", { command: "touch new", workdir: "director</arg_value>>" }], "director/"],
+  ["nor a reader's command that writes", true, ["exec", { command: "touch src/x.txt</arg_value>>" }, reviewer], "only read"],
+  ["a plain path with it passes", false, ["write", { path: "src/x.txt</arg_value>>", content: "x" }]],
+  ["and a plain command", false, ["exec", { command: "git status</arg_value>>", workdir: "product</arg_value>>" }]],
+  ["and a command that only names it", false, ["exec", { command: 'git grep -n "</arg_value>>" src' }]],
   ["an @ in front of a path doesn't hide director/", true, ["write", { path: "@director/x.txt", content: "x" }], "director/"],
   ["nor .env", true, ["read", { path: "@.env" }], "credentials"],
   ["nor does a file:// address", true, ["write", { path: pathToFileURL(path.join(app, "director", "x.txt")).href, content: "x" }], "director/"],
@@ -129,6 +146,11 @@ cases.forEach(([name, refused, , text], i) => {
 const asked = await call("exec", { command: "git push origin main" });
 check("a push to main asks the human, once", asked?.requireApproval?.allowedDecisions.join() === "allow-once,deny" && asked.requireApproval.description.includes("push to main")
   && asked.requireApproval.description.includes("git push origin main") && !asked.block, asked ?? "passed");
+const long = "echo " + "a".repeat(700) + " && git push origin main", cut = (await call("exec", { command: long }))?.requireApproval?.description ?? "";
+check("a command too long to show says so, after what it would do", cut.includes("push to main") && cut.includes(`${long.length} characters`) && cut.length <= 500, cut);
+const words = Array.from({ length: 8 }, (_, i) => `git tag ${"release-with-a-long-name-".repeat(3)}${i}`).join(" && ") + " && git push origin main", crowd = await call("exec", { command: words });
+check("one that would do more than the question can show is refused", crowd?.block === true && crowd.blockReason.includes("one at a time"), crowd ?? "passed");
+check("OpenClaw's other rewrite of a path, an odd office extension, is read too", [["a.docodex", "a.docx"], ["b.PPTcodex", "b.pptx"], ["c.xlsxcodex</arg_value>>", "c.xlsx"]].every(([given, meant]) => readings(app, given).includes(path.join(app, meant))));
 check("a push of another branch doesn't", (await call("exec", { command: "git push origin topic" })) === undefined);
 const deploy = await call("exec", { command: "npx vercel --prod" });
 check("so does a deploy to production", deploy?.requireApproval?.description.includes("deploy to production") === true && !deploy.block, deploy ?? "passed");
@@ -177,7 +199,8 @@ check("the guard refuses for the project's agent", await byGuard({ agentId: "a" 
 check("and for its subagent, known by the session key", await byGuard({ sessionKey: "agent:a:subagent:1" }));
 check("but not for an agent elsewhere", (await hooks.before_tool_call(bad, { agentId: "b" })) === undefined);
 check("a call without an agent is refused", (await hooks.before_tool_call({ toolName: "read", params: { path: "x" } }, {}))?.block === true);
-check("the prompt hook adds the context for the project's agent only", (await hooks.before_prompt_build({}, { agentId: "a" }))?.appendSystemContext.startsWith("# App Director project:")
+check("the prompt hook adds the context for the project's agent only", (await hooks.before_prompt_build({}, { agentId: "a", workspaceDir: "/ws/a" }))?.appendSystemContext.startsWith("# App Director project:")
+  && (await hooks.before_prompt_build({}, { agentId: "a", workspaceDir: "/ws/a" })).appendSystemContext.includes("`/ws/a`")
   && (await hooks.before_prompt_build({}, { agentId: "b" })) === undefined);
 
 for (const c of ["git grep -n x", "git --no-pager log -5 --oneline", "git diff HEAD -- src", "rg -n x src", "cat AGENTS.md", "Get-Content src/a.ts", "Select-String -Path src/*.ts -Pattern x", "git show HEAD:AGENTS.md", "git log --pretty=oneline"]) check(`reads only: ${c}`, readsOnly(c));
@@ -209,6 +232,14 @@ const told0 = sessionContext(app, "ddd", ["ddd", "ddd-builder", "ddd-reviewer", 
 check("the project's agent is told which agents it can start", told0.includes('"ddd-builder"') && told0.includes('"ddd-reviewer"') && !told0.includes('"ddd-researcher"'));
 const role = sessionContext(app, "ddd-reviewer", []);
 check("a role's agent gets its instructions first", role.indexOf("review.md` and follow it exactly") > 0 && role.indexOf("review.md` and follow it exactly") < role.indexOf("## Skills") && !role.includes("tools: Read"));
+
+// Where files go: the agent's own folder for temporary ones, the project for all else, and nothing in a memory outside it.
+const space = path.join(claw, "workspace-ddd"), tells = (id, dir = space) => sessionContext(app, id, [], {}, dir).split("## AGENTS.md")[0];
+check("the project's agent and the builder are told their own folder is for temporary files", ["ddd", "ddd-builder"].every((id) => tells(id).includes(`go in your own folder, \`${space.replace(/\\/g, "/")}\``) && tells(id).includes("Everything of the app goes in the project")));
+check("the reviewer and the researcher that they write none", ["ddd-reviewer", "ddd-researcher"].every((id) => tells(id).includes("You write no files") && !tells(id).includes("workspace-ddd")));
+check("and all that nothing is remembered outside the project", ["ddd", "ddd-builder", "ddd-reviewer", "ddd-researcher"].every((id) => tells(id).includes("Nothing about the project is remembered outside it")));
+check("a workspace in the project isn't named for them", !tells("ddd", app).includes("your own folder") && tells("ddd", app).includes("a folder outside the project"));
+check("a temporary file in that folder passes the guards", (await call("write", { path: path.join(space, "try.mjs"), content: "x" }, { sessionKey: "agent:ddd:main" })) === undefined);
 
 // The human's approval. The contexts are those a gateway of OpenClaw 2026.12.16 gave for each kind of message.
 const sh = (...args) => spawnSync(process.platform === "win32" ? path.join(process.env.ProgramFiles, "Git", "bin", "bash.exe") : "bash", ["tools/records.sh", ...args], { cwd: app, encoding: "utf8" }).stdout;

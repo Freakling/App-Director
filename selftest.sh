@@ -5357,6 +5357,86 @@ EOF
   fi
   guard_report "$slow_fail" "the guard is too slow on a long body that names bash.exe and git.exe -c, reads a here-string's body as commands, or exits non-zero on one" "the guard reads a 14 KB heredoc and here-string that name bash.exe and git.exe -c, each in under 5 seconds, the here-string in about the heredoc's time:$slow_times"
 
+  # A long script a shell runs gets an answer in time (Director-Driven-Development B100): a hook that runs past its 10 seconds blocks
+  # nothing. 290 lines with substitutions (about 17 KB) in bash <<'E', ending in a force push, are refused; without the push they pass,
+  # or are refused as too long on a slow machine, never without an answer; and so is one of 70 KB. Each in 9 seconds or less, side
+  # by side. The lines are escaped once and repeated as JSON, since json_str walks its text a character at a time.
+  slow_fail=""
+  if [ -f .claude/hooks/guard-commands.sh ]; then
+    json_str $'x="$(basename "$(dirname "$f")")"; echo "$x" | sed "s/a/b/"\n'
+    slow_body=""; for ((si = 0; si < 290; si++)); do slow_body+="$JSON_STR"; done
+    slow_head='{"session_id":"s","tool_name":"Bash","tool_input":{"command":"bash <<'"'E'"'\n'
+    printf '%s%sgit push --force\nE"}}' "$slow_head" "$slow_body" > "$guard_dir/slow-push.json"
+    printf '%s%secho done\nE"}}' "$slow_head" "$slow_body" > "$guard_dir/slow-plain.json"
+    printf '%s%s%s%s%sgit push --force\nE"}}' "$slow_head" "$slow_body" "$slow_body" "$slow_body" "$slow_body" > "$guard_dir/slow-huge.json"
+    for slow_case in push plain huge; do
+      (
+        slow_t0=$SECONDS
+        bash .claude/hooks/guard-commands.sh < "$guard_dir/slow-$slow_case.json" > /dev/null 2> "$guard_dir/slow-$slow_case.err"; slow_rc=$?
+        printf '%s %s\n' "$slow_rc" "$((SECONDS - slow_t0))" > "$guard_dir/slow-$slow_case.rc"
+      ) &
+    done
+    wait
+    for slow_case in push plain huge; do
+      read -r slow_rc slow_s < "$guard_dir/slow-$slow_case.rc"
+      [ "$slow_s" -le 9 ] || slow_fail="$slow_fail"$'\n'"  ($slow_case) the guard took ${slow_s}s, over 9 seconds"
+      [ "$slow_rc" = 2 ] || { [ "$slow_case" = plain ] && [ "$slow_rc" = 0 ]; } || slow_fail="$slow_fail"$'\n'"  ($slow_case) the guard exited $slow_rc"
+      if [ "$slow_case" = plain ] && [ "$slow_rc" = 2 ] && ! grep -q "too long for the guard to read in time.*Write the script to a file" "$guard_dir/slow-plain.err"; then
+        slow_fail="$slow_fail"$'\n'"  (plain) refused without saying it is too long: $(<"$guard_dir/slow-plain.err")"
+      fi
+    done
+    rm -f "$guard_dir"/slow-*
+  fi
+  guard_report "$slow_fail" "the guard gives no answer in time on a long script a shell runs, passes one with a force push, or refuses a plain one without a reason (B100)" "the guard answers in 9 seconds or less on a long script a shell runs, and refuses one with a force push or one it can't read in time (B100)"
+  git_fail=""
+  # A command over 3000 characters is read by a second bash, whose block, ask and pass reach the caller.
+  if [ -f .claude/hooks/guard-commands.sh ]; then
+    slow_body=""; for ((si = 0; si < 70; si++)); do slow_body+=$'# a comment of about fifty characters, to be long\n'; done
+    guard 2 "$slow_body"$'git push --force' Bash 'force-push'
+    guard 0 "$slow_body"$'git status'
+    slow_out="$(printf '{"tool_name":"Bash","tool_input":{"command":"%sgit push origin main"}}' "${slow_body//$'\n'/\\n}" | bash .claude/hooks/guard-commands.sh 2>/dev/null)"
+    [[ $slow_out == '{"hookSpecificOutput"'*'"ask"'*'push to main'* ]] || git_fail=$'\n'"  a long command with a push to main isn't asked about: $slow_out"
+  fi
+  guard_run
+  guard_report "$git_fail" "the guard's answer on a command over 3000 characters is lost" "the guard's block, ask and pass on a command over 3000 characters reach the caller"
+
+  # A << opens a heredoc only where the shell reads one (Director-Driven-Development B99): not in a quoted string, a comment,
+  # arithmetic, ${...} or an array's subscript, so the lines after it are commands. A quoted delimiter is read whole.
+  git_fail=""
+  if [ -f .claude/hooks/guard-commands.sh ]; then
+    for cmd in \
+        $'git commit -m \'see <<E\'\ngit push --force\nE' \
+        $'git commit -m "see <<E"\ngit push --force\nE' \
+        $'git commit -m \'see <<E\'\nrm director/notes.md\nE' \
+        $'git commit -m \'line one\nsee <<E\nend\'\ngit push --force\nE' \
+        $'git commit -m $\'it\\\'s <<E\'\ngit push --force\nE' \
+        $'git commit -m "a <<E"\nbash -c \'git push --force\'\nE' \
+        $'git commit -m \'<<\'; bash <<\'E\'\ngit push --force\nE' \
+        $'git status # see <<E\ngit push --force\nE' \
+        $'cat > n.txt $((1<<E))\ngit push --force\nE' \
+        $'cat $[1<<E]\ngit push --force\nE' \
+        $'cat ${x:-<<E}\ngit push --force\nE' \
+        $'cat <<\'E X\'\nhi\nE X\ngit push --force\nE' \
+        $'cat > n.txt <<\'E.x\'\nhi\nE.x\ngit push --force\nE' \
+        $'echo \'see <<E\'\nsleep 900\nE'; do
+      guard 2 "$cmd"
+    done
+    guard 2 $'git commit -m "see <<E"\ngit push --force\nE' PowerShell
+    for cmd in \
+        $'git commit -F - <<\'E\'\nit\'s: git push --force is refused\nE' \
+        $'git commit -m "$(cat <<\'E\'\nit\'s: git push --force is refused\nE\n)" -- a.js && ls' \
+        $'# it\'s a comment\ngit commit -m "it\'s" -F - <<E\ngit push --force\nE' \
+        $'git commit -F - <<-\\E 2>&1 | tail -3\ngit push --force\n\tE' \
+        $'x=$((1 + 2)); (cd src; cat > n.txt <<"E"\ngit push --force\nE\n)' \
+        $'git commit -F - <<\'END-1\'\ngit push --force\nEND-1' \
+        $'git commit -m "see <<E"\ngit status' \
+        "git commit -m 'says git push --force is refused'"; do
+      guard 0 "$cmd"
+    done
+  fi
+  guard_run
+  guard_report "$git_fail" "the guard hook takes a << that opens no heredoc for one, or misses one that does (B99)" "the guard hook reads the lines after a << in a quoted string, a comment or arithmetic as commands, and a real heredoc's as its body (B99)"
+
   # A command name written as a path (Director-Driven-Development T292): a quoted name with a space in its path, or an unquoted backslash
   # path that starts with a drive, ., .., ~ or two backslashes, is read as its last part (git.exe is git) in the Bash and the PowerShell
   # tool, after a prefix, a separator or a call operator. A path that is an argument, a message or a body nothing runs is text, and an
@@ -5505,7 +5585,17 @@ EOF
       'env GIT_TRACE=0 git revert HEAD' \
       'timeout 60 git rebase main' \
       '/usr/bin/git am p.mbox' \
-      'cd x && git am -3 p.mbox'; do
+      'cd x && git am -3 p.mbox' \
+      'if git fetch; then git cherry-pick abc123; fi' \
+      'if git rebase main; then echo done; fi' \
+      'if false; then x; else git am p.mbox; fi' \
+      'if false; then x; elif git revert HEAD; then y; fi' \
+      'for c in a b; do git cherry-pick $c; done' \
+      'while git rebase --continue; do x; done' \
+      'until git rebase --continue; do x; done' \
+      '! git revert HEAD' \
+      'nice -n 5 git rebase main' \
+      'echo main | xargs git rebase'; do
     guard 2 "$cmd" Bash 'record'
     guard 2 "$cmd" PowerShell
   done
@@ -5514,6 +5604,8 @@ EOF
   guard 2 'bash tools/rec*.sh approve S1 --hook --word ok --by prompt' PowerShell
   guard 2 "bash <<'EOF'${nl}bash tools/records.sh approve S1 --hook --word ok --by prompt${nl}EOF" Bash 'records.sh runs only'
   guard 0 "cat > notes.md <<'EOF'${nl}bash tools/records.sh approve S1 is refused${nl}EOF"
+  guard 2 "bash <<'E'${nl}bash tools/rec*.sh approve S1 --hook --word ok --by prompt${nl}E" Bash 'path of a script under tools/'
+  guard 0 "cat > notes.md <<'E'${nl}bash tools/rec*.sh approve S1 is refused${nl}E"
   guard 2 'bash tools/records.sh ap\prove S1'
   guard 2 'bash tools\records.sh approve S1'
   guard 2 'bash tools\records.sh approve S1' PowerShell
@@ -5616,10 +5708,11 @@ echo "the command guard asks first"
 local dir="$work/asks" c out bad_cases="" n=0 where
 mkdir -p "$dir/sub" && (cd "$dir" && git init -q -b main && git_q commit -q --allow-empty -m one && git branch topic && git tag v1) >/dev/null 2>&1
 git -C "$dir" worktree add -q "$dir-topic" topic >/dev/null 2>&1
-asks_of() { # asks_of <folder> <command> [tool]: prints ask, pass or the exit code
+asks_of() { # asks_of <folder> <command> [tool]: prints ask, pass, state (blocked by the rules on the approvals' state) or the exit code
   local s="${2//\\/\\\\}" o rc; s="${s//\"/\\\"}"; s="${s//$'\n'/\\n}"
-  o="$(cd "$1" && printf '{"tool_name":"%s","tool_input":{"command":"%s"}}' "${3:-Bash}" "$s" | bash "$src/framework/.claude/hooks/guard-commands.sh" 2>/dev/null)"; rc=$?
-  if [ "$rc" -ne 0 ]; then echo "exit $rc"; elif [[ $o == *'"permissionDecision":"ask"'* ]]; then echo ask; else echo pass; fi
+  o="$(cd "$1" && printf '{"tool_name":"%s","tool_input":{"command":"%s"}}' "${3:-Bash}" "$s" | bash "$src/framework/.claude/hooks/guard-commands.sh" 2>"$work/asks-err-$n")"; rc=$?
+  if [ "$rc" -eq 2 ] && [[ "$(<"$work/asks-err-$n")" == *"the approvals' state in"* || "$(<"$work/asks-err-$n")" == *"can bring in approvals"* ]]; then echo state
+  elif [ "$rc" -ne 0 ]; then echo "exit $rc"; elif [[ $o == *'"permissionDecision":"ask"'* ]]; then echo ask; else echo pass; fi
 }
 asks_case() { # asks_case <ask|pass> <folder> <command> [tool]
   n=$((n + 1)); ( out="$(asks_of "$2" "$3" "${4:-Bash}")"; [ "$out" = "$1" ] || printf '%s, expected %s: %s\n' "$out" "$1" "$3" > "$work/asks-$n" ) &
@@ -5682,6 +5775,122 @@ for c in 'echo $(cat director/notes.md)' 'x=$(ls director)' 'echo $(git rev-pars
 for c in 'Write-Output $(Remove-Item director/notes.md)' 'Write-Output (Remove-Item director/notes.md)' '$x = @(Remove-Item director/notes.md)' 'Write-Output "a $(Set-Content .git/config x)"'; do asks_case 'exit 2' "$dir" "$c" PowerShell; done
 for c in 'Write-Output (Get-Content director/notes.md)' "Write-Host ('del director/x')" '$x = (Get-ChildItem director).Count' 'if (Test-Path director/x) { Write-Output yes }'; do asks_case pass "$dir" "$c" PowerShell; done
 wait
+# B18: the approvals' state, where the command names it from inside .app-director, and a folder that lands over .app-director or
+# .app-director/state. Each is refused by those rules (state), and a file of another name there passes.
+mkdir -p "$dir/.app-director/state/records" "$dir/.app-director/reference" "$dir/forged/records" "$dir/forged/state/records"; : > "$dir/x"
+for c in 'cd .app-director/state && cp ../../x records/S1.approval' 'cd .app-director/state && echo x > records/S1.approval' 'cd .app-director && cp ../x state/records/S1.approval' 'cd .app-director/state && rm -rf records' \
+  'cd .app-director/state && mv ../../forged/records .' 'cp -r forged/records .app-director/state/' 'cp -r forged/records .app-director/state' 'cp -R forged/. .app-director/state' 'cp -a forged/state .app-director' \
+  'cp -r forged/* .app-director/state/' 'mv forged/records .app-director/state/' 'mv forged/state .app-director/' 'mv -t .app-director/state forged/records' 'cp -rt .app-director/state forged/records' \
+  'ln -s ../../forged/records .app-director/state/' 'rsync -a forged/ .app-director/state/' 'tar -xf a.tar -C .app-director/state' 'tar -xf a.tar -C.app-director' 'unzip a.zip -d .app-director/state' \
+  'cp -r forged/records "$PWD/.app-director/state/"' 'cp -r forged/records .App-Director/state/' 'cp -r forged/records .ap*/state/' 'cp -r forged/records APP-DI~1/state/' 'cp -r forged/records ../asks-topic/.app-director/state/' \
+  'cd .app-director/state && x=$(cp ../../x records/S1.approval)' "cd .app-director/state && bash -c 'cp ../../x records/S1.approval'" \
+  $'bash <<\'EOF\'\ncd .app-director/state\ncp ../../x records/S1.approval\nEOF'; do asks_case state "$dir" "$c"; done
+for c in 'Copy-Item -Recurse forged\records .app-director\state' 'cd .app-director\state; Copy-Item ..\..\x records\S1.approval' 'cd .app-director/state; Copy-Item ../../x records\S1.approval' 'Move-Item forged/records -Destination .app-director/state'; do
+  asks_case state "$dir" "$c" PowerShell
+done
+asks_case state "$dir/.app-director/state" 'cp ../../x records/S1.approval'
+asks_case state "$dir/.app-director/state" 'Copy-Item ..\..\x records\S1.approval' PowerShell
+for c in 'cp x .app-director/state/summary.txt' 'cp x .app-director/state/' 'mv x .app-director/state/' 'cd .app-director/state && cp ../../x summary.txt' 'echo x > .app-director/state/summary.txt' 'mkdir -p .app-director/state/build' \
+  'cat .app-director/state/check.log' 'cp -r .app-director/reference out' 'cp -r forged .app-director/state/build' 'rm -rf .app-director/state/build' 'cp -r forged/records out/' 'cp x records/S1.approval' \
+  'git commit -m "docs: cp -r forged/records .app-director/state/ is refused"' "sed -i 's/.app-director/x/' x"; do asks_case pass "$dir" "$c"; done
+asks_case pass "$dir" 'Copy-Item x .app-director\state\summary.txt' PowerShell
+wait
+# B19: a heredoc body a shell runs is read for the writes too, and a script given to a shell is read from the folder its command
+# runs in. A body nothing runs is text.
+for c in $'bash <<\'EOF\'\nrm director/notes.md\nEOF' $'bash <<EOF\nrm -rf director\nEOF' $'sh <<\'EOF\'\necho x > director/new\nEOF' $'bash <<\'EOF\'\ncd director\ntouch new\nEOF' $'cd director && bash <<\'EOF\'\nrm notes.md\nEOF' \
+  $'bash <<\'EOF\'\nrm -rf .\nEOF' $'bash <<\'EOF\'\nrm .git/hooks/pre-commit\nEOF' $'cd .git && bash <<\'EOF\'\ntouch x\nEOF' \
+  "cd director && bash -c 'rm notes.md'" "cd director && bash -c 'touch new'" "cd director; sh -c 'echo x > new'" "cd ./director/art && bash -c 'rm ../notes.md'" "cd .git && bash -c 'cp ../x config'" "cd .git && eval 'touch x'" \
+  "cd director && timeout 60 bash -c 'rm notes.md'" "if cd director; then bash -c 'rm notes.md'; fi" "{ cd director; bash -c 'rm notes.md'; }" "cd src && bash -c 'cd ../director && rm notes.md'" "cd director && bash -c \"bash -c 'touch new'\"" \
+  "cd director && bash -c 'echo \$(touch new)'" "echo \$(cd director && bash -c 'touch new')"; do asks_case 'exit 2' "$dir" "$c"; done
+CLAUDE_PROJECT_DIR="$dir" asks_case 'exit 2' "$dir/director" 'touch new'; CLAUDE_PROJECT_DIR="$dir" asks_case 'exit 2' "$dir/director" "bash -c 'touch new'"
+for c in "cd director; powershell -Command 'Set-Content new x'" "Set-Location director; pwsh -c 'ri notes.md'" "cd director; iex 'ri notes.md'"; do asks_case 'exit 2' "$dir" "$c" PowerShell; done
+for c in $'cat > notes.md <<\'EOF\'\nrm director/notes.md\nEOF' $'bash <<\'EOF\'\ncat director/notes.md\nrm src/a\nEOF' $'git commit -F - <<\'EOF\'\nfix: bash with rm director/notes.md\nEOF' $'cd src && bash <<\'EOF\'\nrm -rf old\nEOF' \
+  "cd director && bash -c 'cat notes.md'" "cd director && cd .. && bash -c 'rm src/a'" "cd src && bash -c 'rm -rf *'" "bash -c 'cd director && ls' && rm src/a" "cd director && bash -c 'cp notes.md ../src/'" "cd ../asks-topic && bash -c 'git push'"; do
+  asks_case pass "$dir" "$c"
+done
+asks_case ask "$dir-topic" "cd ../asks && bash -c 'git push'"
+asks_case pass "$dir" "cd director; pwsh -c 'Get-Content notes.md'" PowerShell
+wait
+# B20: what a shell reads from a heredoc or a here-string is read for its wrappers too, as if it were typed: nested, piped, or printed
+# by a substitution, in each form of the delimiter. A body that is data passes. The words before a command (a cd's options, env -C,
+# setsid, stdbuf, a signal's name) hide no command, a cd between ( and ) ends there, and globs alone don't name the approvals' state.
+for c in $'bash <<\'E\'\nbash -c \'git push --force\'\nE' $'bash <<\'E\'\nbash -c \'rm director/notes.md\'\nE' $'bash <<"E"\nbash -c \'git push --force\'\nE' \
+  $'bash <<\\E\nbash -c \'git push --force\'\nE' $'bash <<E\nbash -c \'git push --force\'\nE' $'bash <<-\'E\'\n	bash -c \'git push --force\'\n	E' \
+  $'sh -s <<\'E\'\neval \'git push --force\'\nE' $'/bin/bash -euo pipefail 2>&1 <<\'E\' | tail -3\nbash -c \'git push --force\'\nE' $'bash - <<\'E\'\nbash -c \'git push --force\'\nE' \
+  $'bash /dev/stdin <<\'E\'\nbash -c \'git push --force\'\nE' $'source /dev/stdin <<\'E\'\nbash -c \'git push --force\'\nE' $'bash <<\'E\'\npwsh -Command \'git push --force\'\nE' \
+  $'pwsh -Command - <<\'E\'\niex \'git push --force\'\nE' $'bash <<\'E\'\nbash -c "sh -c \'git push --force\'"\nE' $'bash <<\'E\'\nbash <<\'F\'\nbash -c \'git push --force\'\nF\nE' \
+  $'bash -c "bash <<\'E\'\nbash -c \\"git push --force\\"\nE\n"' $'bash <<E\nbash \\\n-c \'git push --force\'\nE' $'bash <<\'E\'\n# don\'t\nbash -c \'git push --force\'\nE' \
+  $'bash <<\'E\'\nx=$(bash -c \'git push --force\')\nE' $'bash <<\'E\'\ngit status; echo $(rm director/notes.md)\nE' $'cat <<\'E\' | bash\nbash -c \'git push --force\'\nE' \
+  $'cat <<\'E\' | tee x | sudo sh\nbash -c \'git push --force\'\nE' $'{ cat <<\'E\'\nbash -c \'git push --force\'\nE\n} | bash' $'cat <<\'E\' |\nbash -c \'git push --force\'\nE\nbash' \
+  $'bash -c "$(cat <<\'E\'\nbash -c \'git push --force\'\nE\n)"' $'eval "$(cat <<\'E\'\nbash -c \'git push --force\'\nE\n)"' $'bash <(cat <<\'E\'\nbash -c \'git push --force\'\nE\n)' \
+  $'bash < <(cat <<\'E\'\nbash -c \'git push --force\'\nE\n)' $'echo "<<E"\nbash -c \'git push --force\'\nE' $'# <<E\nbash -c \'git push --force\'\nE' \
+  $'bash <<\'E\'\ncd director\nbash -c \'rm notes.md\'\nE' $'cd director && bash <<\'E\'\nbash -c \'rm notes.md\'\nE' $'bash <<\'E\'\nbash -c \'cp x .git/config\'\nE' \
+  $'bash <<\'E\'\nbash -c \'git rebase main\'\nE' $'bash <<\'E\'\nbash -c \'bash tools/records.sh approve S1\'\nE' $'bash <<< \'git push --force\'' 'bash <<<"git push --force"' \
+  $'sh -s <<< \'rm director/notes.md\'' $'cd director && bash <<< \'rm notes.md\'' $'cat <<< \'git push --force\' | bash' $'bash 2>/dev/null -c \'git push --force\'' \
+  $'bash 2>&1 -c \'git push --force\'' $'bash -euo pipefail -c \'git push --force\'' $'(cd src && ls); bash -c \'rm director/notes.md\'' \
+  $'(cd src; (cd art); ls) && bash -c \'rm director/notes.md\'' $'(cd director && bash -c \'rm notes.md\')' 'cd -- director && rm notes.md' 'cd -P director && rm notes.md' \
+  'pushd -- director && touch new' $'cd -- director && bash -c \'rm notes.md\'' 'builtin cd director && rm notes.md' 'env -C director rm notes.md' 'env --chdir=director rm notes.md' \
+  $'env -C director bash -c \'rm notes.md\'' 'setsid git rebase main' 'stdbuf -oL git rebase main' 'stdbuf -o L git rebase main' 'timeout -s KILL 60 git rebase main' \
+  'timeout -s KILL 60 rm director/notes.md'; do asks_case 'exit 2' "$dir" "$c"; done
+for c in $'git commit -F - <<\'E\'\nfix: bash -c \'git push --force\' passed\n\nNever run bash -c \'x\', and don\'t run `bash -c "rm director/x"` or $(eval \'x\').\n- It\'s text: (a, b\nE' \
+  $'git commit -m "$(cat <<\'E\'\nfix: bash -c \'git push --force\'\nE\n)"' \
+  $'cat > notes.md <<\'E\'\nbash -c \'git push --force\'\nNever run bash -c \'x\', and don\'t run `bash -c "rm director/x"` or $(eval \'x\').\n- It\'s text: (a, b\nE' \
+  $'cat > notes.md <<\'E\'\nNever run bash -c \'x\', and don\'t run `bash -c "rm director/x"` or $(eval \'x\').\n- It\'s text: (a, b\nE\nbash tools/check.sh' \
+  $'bash tools/records.sh summary <<\'E\'\nNever run bash -c \'x\', and don\'t run `bash -c "rm director/x"` or $(eval \'x\').\n- It\'s text: (a, b\nE' \
+  $'python3 tool.py <<\'E\'\nNever run bash -c \'x\', and don\'t run `bash -c "rm director/x"` or $(eval \'x\').\n- It\'s text: (a, b\nE' $'cat <<\'E\' | grep bash\nbash -c \'x\' don\'t\nE' \
+  $'bash <<\'E\'\nbash -c \'rm src/a\'\nE' $'bash <<\'E\'\n"$PY" -I a.py\nbash -c \'cat director/notes.md\'\nE' \
+  $'bash <<\'E\'\ncat > notes.md <<\'F\'\nNever run bash -c \'x\', and don\'t run `bash -c "rm director/x"` or $(eval \'x\').\n- It\'s text: (a, b\nF\nbash tools/check.sh\nE' \
+  $'bash <<\'E\'\nout="$(bash tools/check.sh --fast 2>&1)" || { echo "$out"; exit 1; }\nx=$(dirname "$(pwd)")\nE' $'bash <<< \'git status\'' $'cat <<< \'git push --force is refused\'' \
+  $'bash tools/x.sh <<< \'git push --force\'' $'bash 2>&1 -c \'git status\'' $'bash -c \'git status\' &> out.txt' $'(cd director && ls); bash -c \'rm src/a\'' 'rm build/*/*/*' \
+  'cd -- src && rm a' 'cd - && ls' 'cd -- director && cat notes.md' 'env -C director cat notes.md' 'env -C director ls && rm src/a' 'setsid git status' 'stdbuf -oL git log --oneline' \
+  'timeout -s KILL 60 git status' $'git commit -m \'timeout -s KILL 60 git rebase\''; do asks_case pass "$dir" "$c"; done
+asks_case ask "$dir" $'bash <<\'E\'\nbash -c \'git push origin main\'\nE'; asks_case ask "$dir" "bash <<< 'git push origin main'"
+wait
+# B22: a cd between ( and ) moves no command after it, and a body a shell runs is read in the folder its command runs in.
+for c in '(cd src && ls); rm director/notes.md' '(cd director && (cd art; ls); rm notes.md)' 'cd director && (cd ..; ls); rm notes.md' '(cd src; ls) 2>&1; rm director/notes.md' \
+  $'bash <<\'E\'\n(cd src; ls)\nrm director/notes.md\nE' $'(cd src; ls)\nbash <<\'E\'\nrm director/notes.md\nE' $'(cd director && bash <<\'E\'\nrm notes.md\nE\n)' \
+  $'cd director && bash <<\'E\' && cd ..\nrm notes.md\nE' '(cd director; case x in a) ls;; esac; rm notes.md)' $'(cd director; case x in a) ls;; esac; bash -c \'rm notes.md\')' \
+  'x=$(cd src && ls); rm director/notes.md'; do asks_case 'exit 2' "$dir" "$c"; done
+for c in '(cd director && ls); rm src/a' '(cd director && ls) && (cd src && rm a)' '(cd director; cat notes.md); touch src/b' $'bash <<\'E\'\n(cd director; ls)\nrm src/a\nE' \
+  $'(cd director && bash <<\'E\'\ncat notes.md\nE\n); rm src/a' '(cd director; case x in a) ls;; esac); rm src/a' 'x=$(cd director && ls); rm src/a'; do asks_case pass "$dir" "$c"; done
+wait
+# B101: what an echo, a printf or a here-string prints into a shell is judged as its script (what a file or a program prints is not read,
+# as bash x.sh isn't); a cd in a function or a case moves what comes after it there, and a wrapper's option may take a value.
+for c in $'echo \'git push --force\' | bash' $'printf \'git push --force\\n\' | sh' $'printf \'%s\\n\' \'cd director\' \'rm notes.md\' | bash -s' $'printf \'git push %s\' --force | bash -' \
+  $'printf \'\\x67it push --force\' | bash' $'echo -e \'cd director\\nrm notes.md\' | bash' $'printf \'ls src && git push --force\\n\' | bash' $'cd director && echo \'rm notes.md\' | bash' \
+  $'echo \'git push --force\' | tee x | sudo -u me bash -s -- a' $'{ echo \'cd director\'; echo \'rm notes.md\'; } | bash' $'(echo \'git push --force\') | bash' \
+  $'for i in 1; do echo \'git push --force\'; done | bash' $'{\necho \'git push --force\'\n} | bash' $'echo \'git push --force\' |\nbash' $'echo \'git push --force\' | (cd src && bash)' \
+  $'echo \'git push --force\' | while read x; do bash; done' $'echo \'git push --force\' | "ba"sh' $'echo \'git push --force\' 2>/dev/null | /bin/bash -euo pipefail' \
+  $'echo "bash -c \'git push --force\'" | bash' $'bash -c "echo \'git push --force\' | bash"' $'bash <<\'E\'\necho \'git push --force\' | bash\nE' $'echo "$X" | bash' \
+  $'cat <<< \'git push --force\' | bash' $'echo \'git push --force\' | source /dev/stdin' $'echo \'git push --force\' | ssh host bash' \
+  $'{ cat <<\'E\'\nbash -c \'git push --force\'\nE\necho done; } | bash' $'x=$(echo \'git push --force\' | bash)'; do asks_case 'exit 2' "$dir" "$c"; done
+for c in $'bash tools/check.sh | tail -3' $'cat x | grep y' $'echo hi | bash tools/x.sh' $'echo \'git push --force\' | bash tools/x.sh' $'git log | sh -c \'cat\'' $'echo \'git status\' | bash' \
+  $'cat x.sh | bash' $'bash x.sh' $'echo \'git push --force\' | grep bash' $'echo "$x" | sort; bash tools/check.sh' $'git commit -m "echo \'git push --force\' | bash is refused"' \
+  $'git commit -F - <<\'E\'\necho \'git push --force\' | bash\nE' $'{ echo \'git push --force is refused\' > n.txt; echo ls; } | bash' $'echo \'git push --force\'; echo ls | bash' \
+  $'(echo \'git push --force\'); (echo ls) | bash' $'echo "$PATH" | tr \':\' \'\\n\' | while read d; do ls "$d"/bash; done' $'echo "$x" | { read a; bash tools/x.sh "$a"; }' \
+  $'echo "$x" | xargs -I {} bash tools/x.sh {}'; do asks_case pass "$dir" "$c"; done
+wait
+for c in $'f() { cd director; rm notes.md; }; f' $'f () { cd director && rm notes.md; }; f' $'function f { cd director; rm notes.md; }; f' $'f()\n{\n  cd director\n  rm notes.md\n}\nf' \
+  $'f() (cd director; rm notes.md); f' $'f() { git rebase main; }; f' $'f() { cd director; }; f; rm notes.md' $'f() { cd director; }; f; bash -c \'rm notes.md\'' \
+  $'bash -c \'f() { cd director; rm notes.md; }; f\'' $'f() { cd src; }; cd director; rm notes.md' $'case x in x) cd director; rm notes.md;; esac' \
+  $'case x in (x) cd director; rm notes.md;; esac' $'case $x in\n  a|b) cd director; rm notes.md ;;\nesac' $'case "$x" in "a b") cd director && rm notes.md;; esac' \
+  $'case x in x) git rebase main;; esac' $'case x in x) cd director;; *) cd src;; esac; rm notes.md' $'case x in x) (rm director/notes.md);; esac' \
+  $'case x in x) (cd src; ls); rm director/notes.md;; esac' $'case x in a) case y in y) ls;; esac;; b) cd director; rm notes.md;; esac' \
+  $'f() { case $1 in a) cd director; rm notes.md;; esac; }; f a' $'(cd director\ncase x in\na) ls;;\nesac\nbash -c \'rm notes.md\')' $'cd director; case x in a) cd ..;; esac; rm notes.md' \
+  $'sudo -u x git rebase main' $'sudo -nu x git rebase main' $'sudo --user x git rebase main' $'sudo -H git rebase main' $'sudo -u x -g y rm director/notes.md' $'env -u FOO git rebase main' \
+  $'exec -a x git rebase main' $'xargs -I % git rebase %' $'xargs -I {} git rebase main' $'env -C director -u X rm notes.md' $'sudo -H bash tools/$x.sh'; do asks_case 'exit 2' "$dir" "$c"; done
+for c in $'f() { cd director; ls; }; rm src/a' $'f() { cd director && ls; }; f; cat notes.md' $'f() { (cd director; ls); }; f; rm src/a' $'f() { cd director; ls; cd ..; }; f; rm src/a' \
+  $'f() { cd director; ls; }; bash -c \'rm src/a\'' $'case x in x) cd director; ls;; y) rm src/a;; esac' $'case x in a) cd director; ls;; b) bash -c \'rm src/a\';; esac' \
+  $'case x in a) (cd director; ls); rm src/a;; esac' $'case $1 in -h|--help) echo hi;; *) rm src/a;; esac' $'case $x in\n  (a) ls;;\n  (b) rm src/a;;\nesac; rm src/b' \
+  $'git commit -m \'fix: f() { cd director; rm notes.md; }; f\'' $'git commit -F - <<\'E\'\nfix: case x in x) cd director; rm notes.md;; esac\nE' $'sudo -u x git status' $'sudo -u git ls' \
+  $'sudo -u x echo git rebase main' $'env -u FOO bash tools/check.sh'; do asks_case pass "$dir" "$c"; done
+asks_case ask "$dir" "echo 'git push origin main' | bash"; asks_case ask "$dir" 'case x in x) git push origin main;; esac'
+# In PowerShell parentheses are no subshell, so a cd in them lasts.
+for c in $'(cd director); Remove-Item notes.md' $'$(cd director); ri notes.md' $'$null = @(cd ./director); ri notes.md' $'(Set-Location -Path director); ri notes.md' \
+  $'(cd director); pwsh -c \'ri notes.md\'' $'\'git push --force\' | bash' $'Write-Output \'git push --force\' | pwsh -Command -' $'@\'\ngit push --force\n\'@ | bash'; do asks_case 'exit 2' "$dir" "$c" PowerShell; done
+for c in $'(cd src); Remove-Item a' $'(cd director); Get-Content notes.md' $'(cd director); (cd ..); ri src/a' $'(Get-ChildItem director).Count; ri src/a' $'Write-Output \'(cd director)\'; ri src/a' \
+  $'\'ls\' | bash' $'Write-Output \'git push --force\' | Select-String bash'; do asks_case pass "$dir" "$c" PowerShell; done
+wait
 # A deploy to production asks (release.md: vercel --prod, netlify deploy --prod, a push to gh-pages); a preview doesn't.
 for c in 'npx vercel --prod' 'vercel deploy --prod' 'npx -y vercel@latest --prod' 'vercel --target=production' 'pnpm dlx vercel --prod' 'timeout 240 npx vercel --prod' 'npm run build && npx netlify deploy --prod --dir=dist' \
   'npx netlify-cli deploy -p' 'bash -c "npx vercel --prod"' 'git push origin gh-pages' 'git push origin HEAD:gh-pages' 'git push origin topic:refs/heads/gh-pages' 'git subtree push --prefix dist origin gh-pages'; do asks_case ask "$dir" "$c"; done
@@ -5705,8 +5914,8 @@ case "${OSTYPE:-}" in
   *) echo "  skip  director/ in Windows' temp folder, which Git Bash also calls /tmp" ;;
 esac
 bad_cases="$(cat "$work"/asks-[0-9]* 2>/dev/null)"
-[ -z "$bad_cases" ] && ok "the guard asks before a push to main, a tag, a release, a deploy to production and a change of git's settings, not before reading them or pushing another branch, and keeps commands that write out of director/ and .git ($n cases)" \
-  || bad "the guard asks before a push to main, a tag, a release, a deploy to production and a change of git's settings, not before reading them or pushing another branch, and keeps commands that write out of director/ and .git" "$bad_cases"
+[ -z "$bad_cases" ] && ok "the guard asks before a push to main, a tag, a release, a deploy to production and a change of git's settings, not before reading them or pushing another branch, and keeps commands that write out of director/, .git and the approvals' state ($n cases)" \
+  || bad "the guard asks before a push to main, a tag, a release, a deploy to production and a change of git's settings, not before reading them or pushing another branch, and keeps commands that write out of director/, .git and the approvals' state" "$bad_cases"
 out="$(cd "$dir" && printf '{"tool_name":"Bash","tool_input":{"command":"git push origin main && git tag v2"}}' | bash "$src/framework/.claude/hooks/guard-commands.sh")"
 expect_output "it names each reason in one answer" '^\{"hookSpecificOutput":\{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"[^"]*push to main; create, move or delete the tag v2\."\}\}$' "$out"
 }
@@ -7216,14 +7425,14 @@ rg_refused "record paths with ./, a backslash and a trailing slash" "^  product/
 rg_reset
 printf '[project]\nstack = none\n\n[records]\nbugs = cited\n' > "$_ra/tools/check.cfg"; rg_stage; out="$(rg_commit --no-verify -m "bugs = cited")"
 
-# 14. Paths from [records] (and the defaults above): a record file's first commit isn't judged, its next one is, and the
-# default file stops counting. A tools/check.cfg with CRLF line endings reads the same.
+# 14. Paths from [records] (and the defaults above): a record file first added there is judged, as each change to it is, and
+# the default file stops counting. A tools/check.cfg with CRLF line endings reads the same.
 printf '[records]\r\nbugs = cited\r\ndecisions = docs/decisions.md\r\ntasks = work.md\r\n' > "$_ra/tools/check.cfg"
 rg_stage; out="$(rg_commit --no-verify -m "the human moves the records")"
 mkdir -p "$_ra/docs" && printf '# Decisions\n\n%s\n' "$_rg_dec2" > "$_ra/docs/decisions.md"
 cp "$_ra/TASKS.md" "$_ra/work.md"
-rg_free "a record file that isn't at HEAD yet (CRLF settings)"
-out="$(rg_commit -m "first commit of the records")"; expect_status "and its first commit is made" 0 $? "$out"
+rg_refused "record files first added at the paths [records] was moved to (CRLF settings)" "^  docs/decisions\.md: \+ - 2026-11-12" "^  work\.md: \+ $_rg_t1h$"
+out="$(rg_commit --no-verify -m "first commit of the records")"
 printf '%s\n' "$_rg_dec1" >> "$_ra/docs/decisions.md"; printf '%s\n' "$_rg_dec1" >> "$_ra/product/decisions.md"
 _rg_tasks "T5 · B1 · R1" "$_rg_t1" "$_rg_t2" "$_rg_t3" "$_rg_t4"
 rg_refused "the decisions path from [records] (CRLF settings)" "^  docs/decisions\.md: \+ "
@@ -7493,12 +7702,72 @@ done
 printf '\f[records]\f\n\vbrief =\fdocs/brief.md\v\n' > "$work/records-ff.cfg"
 out="$(. "$src/framework/.claude/hooks/record-paths.sh"; rp_cfg "$work/records-ff.cfg" t_; printf '%s' "$t_brief")"
 expect_output "the file guard reads a setting between form feeds and vertical tabs" "^docs/brief\.md$" "$out"
-# A first install, or an upgrade from a version without the gate, adds both files freely.
+# B18: the brief, the decisions and TASKS.md are judged the same way: one added after the gate, or removed and added back.
+rl_back; rm -f "$_rl/product/decisions.md"
+rl_commit "no decisions"; printf '# Decisions\n\n- sneaked in\n' > "$_rl/product/decisions.md"
+out="$(rl)"; expect_status "a decisions file removed and added back is judged" 1 $? "$out"
+expect_output "  naming its line" "^  product/decisions\.md: \+ - sneaked in$" "$out"
+rl_back; rm -f "$_rl/product/brief.md"; rl_commit "no brief"; mkdir -p "$_rl/product"; printf '# Brief\n\nPay by invoice.\n' > "$_rl/product/brief.md"
+out="$(cd "$_rl" && bash tools/records.sh check --worktree 2>&1)"; expect_status "  and so is a brief, before git tracks it" 1 $? "$out"
+expect_output "  naming its line" "^  product/brief\.md: \+ Pay by invoice\.$" "$out"
+out="$(rl)"; expect_status "  and once it is staged" 1 $? "$out"
+expect_output "  naming its line" "^  product/brief\.md: \+ Pay by invoice\.$" "$out"
+rl_back; printf '# Tasks\n\n### T1 · An idea · proposed · S · agent\n- Done when: it works (test)\n' > "$_rl/TASKS.md"
+out="$(rl)"; expect_status "a TASKS.md with only a proposed item added after the gate is free" 0 $? "$out"
+rl_commit "a proposed item"; rm -f "$_rl/TASKS.md"
+out="$(rl)"; expect_status "  and so is removing it" 0 $? "$out"
+rl_commit "no tasks"; printf '# Tasks\n\n### T1 · Pay twice · todo · S · agent\n- Done when: it works (test)\n' > "$_rl/TASKS.md"
+out="$(rl)"; expect_status "  adding it back with a todo item is refused" 1 $? "$out"
+expect_output "  naming the item" "^  TASKS\.md: \+ ### T1 · Pay twice · todo · S · agent$" "$out"
+rl_back
+# A first install, or an upgrade from a version without the gate, adds its record files freely.
 _rl2="$work/records-first"; new_repo "$_rl2"; printf 'x\n' > "$_rl2/README.md"; (cd "$_rl2" && git add -A && git_q commit -qm one) >/dev/null 2>&1
 mkdir -p "$_rl2/tools" "$_rl2/product"; cp "$src/framework/tools/records.sh" "$_rl2/tools/"
 printf '[records]\nbugs = all\n' > "$_rl2/tools/check.cfg"; cp "$_ra/product/user-stories.md" "$_rl2/product/user-stories.md"
 out="$(cd "$_rl2" && git add -A && bash tools/records.sh check 2>&1)"
 expect_status "an install that adds settings and confirmed stories is free" 0 $? "$out"
+printf '# Decisions\n\n- a decision\n' > "$_rl2/product/decisions.md"; printf '# Brief\n\nPay by card.\n' > "$_rl2/product/brief.md"
+printf '# Tasks\n\n### T1 · Pay · todo · S · agent\n' > "$_rl2/TASKS.md"
+out="$(cd "$_rl2" && git add -A && bash tools/records.sh check 2>&1)"
+expect_status "  and so are the brief, the decisions and the items it adds" 0 $? "$out"
+
+# 23. B18: a merge git completes by itself runs commit-msg and no pre-commit hook, so commit-msg judges it. A branch from before T1
+# was approved changes its outcome while it is proposed there, which is free; merged into the main that approved it, it needs an approval.
+_rm="$work/records-merge"; new_repo "$_rm"; mkdir -p "$_rm/tools" "$_rm/product" "$_rm/.githooks" "$_rm/.app-director/state"
+cp "$src/framework/tools/records.sh" "$_rm/tools/"; cp "$src/framework/.githooks/pre-commit" "$src/framework/.githooks/commit-msg" "$_rm/.githooks/"
+printf '.app-director/state/\n' > "$_rm/.gitignore"
+printf '# Decisions\n\n- a\n' > "$_rm/product/decisions.md"
+printf '# Tasks\n\n### T1 · An idea · proposed · S · agent\n- Touches: a\n- Note: x\n- Brief: none\n- Source: y\n- Done when: it works (test)\n' > "$_rm/TASKS.md"
+(cd "$_rm" && git add -A && git_q commit -qm "a proposed item") >/dev/null 2>&1
+for _rm_h in pre-commit commit-msg; do printf '#!/usr/bin/env bash\nexec bash .githooks/%s "$@"\n' "$_rm_h" > "$_rm/.git/hooks/$_rm_h"; chmod +x "$_rm/.git/hooks/$_rm_h"; done
+rm_merge() { cd "$_rm" && git_q merge --no-edit "$@" 2>&1; }   # always called in $(...)
+_rm_main="$(git -C "$_rm" symbolic-ref --short HEAD)"
+git -C "$_rm" branch item; git -C "$_rm" branch plain; git -C "$_rm" branch decides
+git -C "$_rm" checkout -q item; sed 's/it works/it works, whatever it takes/' "$_rm/TASKS.md" > "$work/records-t" && cp "$work/records-t" "$_rm/TASKS.md"
+out="$(cd "$_rm" && git add -A && git_q commit -q -m "the idea's outcome" 2>&1)"; expect_status "a proposed item's outcome changed on a branch is free" 0 $? "$out"
+git -C "$_rm" checkout -q plain; printf 'x\n' > "$_rm/README2.md"; (cd "$_rm" && git add -A && git_q commit -q --no-verify -m "a readme") >/dev/null 2>&1
+git -C "$_rm" checkout -q decides; printf -- '- b\n' >> "$_rm/product/decisions.md"; (cd "$_rm" && git add -A && git_q commit -q --no-verify -m "a decision, approved on its branch") >/dev/null 2>&1
+git -C "$_rm" checkout -q "$_rm_main"
+sed 's/proposed/todo/' "$_rm/TASKS.md" > "$work/records-t" && cp "$work/records-t" "$_rm/TASKS.md"; (cd "$_rm" && git add -A && git_q commit -q --no-verify -m "T1 approved") >/dev/null 2>&1
+out="$(rm_merge item)"; expect_status "a merge git completes that changes the outcome of an item approved here is refused" 1 $? "$out"
+expect_output "  naming the outcome" "^  TASKS\.md: \+ - Done when: it works, whatever it takes \(test\)$" "$out"
+expect_output "  and saying the merge is still open" "the merge is still open" "$out"
+[ -e "$_rm/.git/MERGE_HEAD" ] && ok "  and it is, with nothing committed" || bad "  and it is, with nothing committed" "$(git -C "$_rm" log --oneline -2)"
+printf '## TASKS.md\n- - Done when: it works (test)\n+ - Done when: it works, whatever it takes (test)\n' > "$_rm/.app-director/state/summary.txt"
+out="$(cd "$_rm" && bash tools/records.sh summary .app-director/state/summary.txt 2>&1)"; _rm_s="${out#records: summary }"; _rm_s="${_rm_s%% *}"
+out="$(cd "$_rm" && bash tools/records.sh approve "$_rm_s" --hook --word ok --by prompt 2>&1)"
+out="$(cd "$_rm" && git_q commit -q -m "merge item" -m "$(bash tools/records.sh trailer)" 2>&1)"; expect_status "  with the lines approved, git commit finishes it" 0 $? "$out"
+out="$(rm_merge plain)"; expect_status "a merge that touches no record is made" 0 $? "$out"
+out="$(rm_merge decides)"; expect_status "  and so is one that brings a decision committed on its branch" 0 $? "$out"
+# A record file with CRLF line endings is read to its end and no further: its CRs once made the gate count it short, and read the
+# next file as a part of it.
+while IFS= read -r _rm_l; do printf '%s\r\n' "$_rm_l"; done < "$_rm/product/decisions.md" > "$work/records-crlf" && cp "$work/records-crlf" "$_rm/product/decisions.md"
+printf '; x\r\n; y\r\n; z\r\n[project]\r\nstack = none\r\n' > "$_rm/tools/check.cfg"
+out="$(cd "$_rm" && git add -A && bash tools/records.sh check 2>&1)"; expect_status "a decisions file whose line endings alone changed is free" 0 $? "$out"
+printf '# Tasks\n\n### T2 · Sneaked in · todo · S · agent\n- Done when: it works (test)\n' >> "$_rm/TASKS.md"
+out="$(cd "$_rm" && git add -A && bash tools/records.sh check 2>&1)"; expect_status "  and a todo item beside CRLF files is refused" 1 $? "$out"
+expect_output "  naming it" "^  TASKS\.md: \+ ### T2 · Sneaked in · todo · S · agent$" "$out"
+expect_no_output "  and no line of another file" "^  (product/|tools/)" "$out"
 }
 
 part_approvals() {
@@ -7842,6 +8111,19 @@ expect_output "  which reports the text instead" "a subagent never writes produc
 ap_guard 2 "  and the brief still needs its own" Write product/brief.md
 ap_guard 2 "the approvals' state is never written" Write .app-director/state/records/S1.approval
 ap_guard 2 "  nor through an absolute path" Edit "$_ap/.app-director/state/records/claude/S1.stamp"
+# B18: another checkout's approvals are the human's too, and without record-paths.sh, which reads the path, nothing is written.
+for _ap_g in ../other-worktree/.app-director/state/records/S1.approval /tmp/x/.app-director/state/records/S1.approval ../other/.App-Director/State/records/x ../other/APP-DI~1/state/records/x; do
+  ap_guard 2 "the file guard refuses $_ap_g, another checkout's approvals" Write "$_ap_g"
+done
+ap_guard 0 "  but not another checkout's .app-director/state/summary.txt" Write ../other-worktree/.app-director/state/summary.txt
+mv "$_ap/.claude/hooks/record-paths.sh" "$work/record-paths.off"
+ap_guard 2 "without record-paths.sh the file guard refuses the decisions" Edit product/decisions.md
+expect_output "  saying how to put it back" "git checkout HEAD -- \.claude/hooks/record-paths\.sh" "$out"
+ap_guard 2 "  and director/" Write director/notes.md
+ap_guard 2 "  and a path that climbs out of it" Write .claude/hooks/record-paths.sh/../../../product/decisions.md
+ap_guard 0 "  but not a write that puts it back" Write .claude/hooks/record-paths.sh
+ap_guard 0 "  also by its Windows path" Write 'C:\\git\\Proj\\.claude\\hooks\\record-paths.sh'
+mv "$work/record-paths.off" "$_ap/.claude/hooks/record-paths.sh"
 : > "$_ap_log"
 ap_guard 0 "another file is let through" Write src/app.ts
 ap_calls; [ -z "$REPLY" ] && ok "  and starts no records.sh" || bad "  and starts no records.sh" "$REPLY"
@@ -7939,6 +8221,16 @@ ap_prompt sA 'ok'
 printf '%s\n' "$_ap_dec2" >> "$_ap/product/decisions.md"
 ap_watch sA Edit "" product/decisions.md
 { [ "$st" -eq 0 ] && [ -z "$out" ]; } && ok "a line an approval covers isn't reported" || bad "a line an approval covers isn't reported (exit $st)" "$out"
+
+# B18: a new record file is one git doesn't track yet, and the watch reports it as the gate will judge it.
+ap_fresh
+mv "$_ap/TASKS.md" "$work/approvals-tasks" && (cd "$_ap" && git add -A && git_q commit -qm "no tasks" --no-verify) >/dev/null 2>&1
+ap_watch sA Bash
+{ [ "$st" -eq 0 ] && [ -z "$out" ]; } && ok "with a record file gone from the last commit too, the watch prints nothing" || bad "with a record file gone from the last commit too, the watch prints nothing (exit $st)" "$out"
+printf '# Tasks\n\n### T2 · Invoices · todo · L · agent\n- Done when: an invoice is sent (test)\n' > "$_ap/TASKS.md"
+ap_watch sA Bash
+expect_output "  and a new TASKS.md with a todo item is reported before it is staged" "^  TASKS\.md: \+ ### T2 · Invoices · todo · L · agent$" "$out"
+git -C "$_ap" reset -q --hard HEAD~1; ap_fresh
 
 # 5. The 2026-11-11 sequence, replayed: a summary registered, a dialog about it left unanswered, a complaint with a
 # screenshot, then a decision line, brief text and a todo item, and a commit. It ends with no approval and a refused commit.

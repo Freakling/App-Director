@@ -13,7 +13,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WINDOWS = process.platform === "win32";
 const GUARD_MS = 12000; // below OpenClaw's own 15 s for before_tool_call, which blocks the call when it runs out
 
-const expandHome = (p) => (p === "~" || /^~[/\\]/.test(p) ? path.join(os.homedir(), p.slice(1)) : p);
+export const expandHome = (p) => (p === "~" || /^~[/\\]/.test(p) ? path.join(os.homedir(), p.slice(1)) : p);
 
 // OpenClaw's own form of an agent's id: lower case, with - for what an id can't hold. Its settings may spell it otherwise.
 export const agentId = (id) => {
@@ -139,13 +139,17 @@ const GUARDS = ["guard-commands.sh", "guard-protected.sh", "record-approval.sh",
 const refuse = (reason) => ({ block: true, blockReason: reason });
 
 // The guard's "ask" as an OpenClaw approval request. OpenClaw blocks the call on a no, on no answer in time, and when no
-// approval surface is connected.
+// approval surface is connected. OpenClaw shows a little over ROOM characters of a request, and the human allows only what they
+// can read: a command that is cut says so, after the guard's words for all it does, and one whose reasons don't fit is refused.
+const ROOM = 500;
 function approval(out, call) {
   if (!out.includes('"permissionDecision":"ask"')) return undefined;
-  const command = String(call.tool_input?.command ?? "").replace(/\s+/g, " ");
+  const command = String(call.tool_input?.command ?? ""), line = command.replace(/\s+/g, " ");
   const why = /"permissionDecisionReason":"([^"]*)"/.exec(out)?.[1] ?? "App Director asks before this command.";
+  if (why.length > 380) return refuse("App Director: blocked: this command does more that the human is asked about than one question can show. Run its parts one at a time.");
+  const whole = `${why} Command: ${line}`;
   return { requireApproval: {
-    title: "App Director: allow this command?", description: `${why.slice(0, 250)} Command: ${command}`.slice(0, 500),
+    title: "App Director: allow this command?", description: whole.length <= ROOM ? whole : `${why} Command, cut (${command.length} characters in all): ${line}`.slice(0, ROOM),
     severity: "critical", allowedDecisions: ["allow-once", "deny"], timeoutMs: 600000,
   } };
 }
@@ -205,11 +209,17 @@ export function patchPaths(text) {
 // The path a call names. A tool reads one of these keys, and another tool another, so each one given is judged.
 const named = (p) => ["path", "file_path", "filePath", "notebook_path"].map((k) => p[k]).filter((v) => v !== undefined && v !== null);
 
-// The absolute paths a file tool may mean by this one. OpenClaw drops an @ in front unless a file has that name, reads a file://
-// address, odd spaces as spaces, and on Windows /c/x, /mnt/c/x and /cygdrive/c/x as C:\\x.
+// OpenClaw drops a stray </arg_value>>, which some models leave behind, at the end of a path, a command and a workdir. It does so
+// after this plugin has judged the call.
+const tidy = (text) => (typeof text === "string" ? text.replace(/<\/arg_value>>+$/, "") : text);
+
+// The absolute paths a file tool may mean by this one. OpenClaw drops the stray text above, writes .docodex and its like as .docx,
+// drops an @ in front unless a file has that name, reads a file:// address, odd spaces as spaces, and on Windows /c/x, /mnt/c/x
+// and /cygdrive/c/x as C:\\x.
 export function readings(root, file) {
-  const spaced = String(file).replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ");
-  return [...new Set([String(file), spaced, spaced.replace(/^@/, "")].map((f) => {
+  const meant = tidy(String(file)).replace(/\.(doc|ppt|xls)(odex|codex|xodex|xcodex)$/i, (_, type) => `.${type}x`.toLowerCase());
+  const forms = [String(file), meant].flatMap((f) => [f, f.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ")]);
+  return [...new Set([...forms, ...forms.map((f) => f.replace(/^@/, ""))].map((f) => {
     let p = WINDOWS ? f.replace(/^\/(?:(?:cygdrive|mnt)\/)?([a-z])(?=\/|$)/i, "$1:").replace(/^([a-z]:)$/i, "$1/") : f;
     if (/^file:\/\//i.test(p)) try { p = fileURLToPath(p); } catch { /* judged as it is written */ }
     return path.resolve(root, expandHome(p));
@@ -315,7 +325,7 @@ function changed(tool, event) {
 // after_tool_call: a command that registered a summary ties it to its session, and after a change of tools/check.cfg the watch
 // keeps the last commit's, so the file guard still knows the record files that one names.
 export async function watchResult(root, event, ctx) {
-  const tool = toolOf(event), command = event.params?.command;
+  const tool = toolOf(event), command = tidy(event.params?.command);
   const plain = (f) => f.replace(/[. ]+(?=[/\\]|$)/g, "").toLowerCase();
   if (tool === "exec" || tool === "bash") {
     if (typeof command !== "string" || !/records\.sh|check\.cfg/i.test(command)) return;
@@ -350,8 +360,8 @@ const refusedEnv = (env) => Object.entries(env ?? {}).filter(([n, v]) => !ENV.so
 // Undefined lets it pass.
 // noBuild: why the session's model may not build (mayBuild).
 export async function judge(root, event, ctx = {}, projectOfAgent = undefined, noBuild = "") {
-  const p = event.params ?? {};
   const tool = toolOf(event);
+  const p = tool === "exec" || tool === "bash" ? { ...event.params, command: tidy(event.params?.command), workdir: tidy(event.params?.workdir) } : event.params ?? {};
   const who = whoOf(ctx);
   if (unconfirmed.has(who.session_id)) {
     if ((await withdraw(root, who.session_id)) === HOOK_FAILED) return refuse("App Director: blocked: the hook that reads the human's message for an approval couldn't run, so every approval no commit has used is withdrawn. Tell the human.");
@@ -456,17 +466,27 @@ function roleContext(id, team) {
   return ready.length ? ["## Your agents", `Start them with \`sessions_spawn\`, always with \`model\`: ${ready.map((r) => `the ${r} is agentId "${me}-${r}"`).join(", ")}.`] : [];
 }
 
+// Where files go. The workspace is the agent's own folder in OpenClaw, whose prompt calls it the place for its memory.
+function filesContext(root, id, workspace) {
+  const memory = "Nothing about the project is remembered outside it: a decision goes in the project's records, never in OpenClaw's memory, MEMORY.md or another file of yours.";
+  const role = roleOf(id);
+  if (role === "reviewer" || role === "researcher") return `You write no files, temporary ones included: what you found goes in your report. ${memory}`;
+  const own = workspace && !inside(root, path.resolve(workspace)) ? `your own folder, \`${workspace.replace(/\\/g, "/")}\`: name them by their full path` : "a folder outside the project, by their full path";
+  return `Temporary files and scripts you only try something with go in ${own}. Everything of the app goes in the project: code, tests, documents and records. ${memory}`;
+}
+
 // What a session in the project is told: how to use this, the skills, the project's AGENTS.md and the rules. OpenClaw
 // cuts a plugin's text at a quarter of the model's context window, from the end, so the first lines say what to do then.
 // id is the session's agent, team the ids of all agents that work in the project.
-// may is what mayBuild says of the session's model.
-export function sessionContext(root, id = "", team = [], may = {}) {
+// may is what mayBuild says of the session's model, workspace the agent's own folder.
+export function sessionContext(root, id = "", team = [], may = {}, workspace = "") {
   const read = (f) => (fs.existsSync(path.join(root, f)) ? fs.readFileSync(path.join(root, f), "utf8").replace(/\r\n/g, "\n").trim() : "");
   return [
     `# App Director project: ${root.replace(/\\/g, "/")}`,
-    "You work in this project, and its instructions below come before your workspace's. When this text ends with a note that it was truncated, read `AGENTS.md` and `.app-director/rules.md` in the project before any work.",
+    "You work in this project and follow its instructions below. When this text ends with a note that it was truncated, read `AGENTS.md` and `.app-director/rules.md` in the project before any work.",
     may.no && `You can read and answer here, and not change files: ${may.no}. When a request needs a change, say so, and that \`node .openclaw/doctor.mjs --models\` tests the project's models.`,
     may.warning && `Warning: ${may.warning}`,
+    "## Where files go", filesContext(root, id, workspace),
     ...roleContext(id, team),
     "## Skills", skillTriggers(root),
     "## AGENTS.md", read("AGENTS.md"),

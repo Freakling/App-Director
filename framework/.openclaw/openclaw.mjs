@@ -3,9 +3,14 @@ import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { expandHome } from "./plugin/core.js";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const slash = (p) => p.replace(/\\/g, "/");
+export const inside = (file) => { const rel = path.relative(ROOT, path.resolve(expandHome(file))); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
+
+// The files OpenClaw makes in an agent's workspace, with a first-run task beside them (BOOTSTRAP.md), unless all four are there.
+export const WORKSPACE_FILES = ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md"];
 
 // OpenClaw's own state folder for this user, as OpenClaw finds it.
 export const stateDir = () => path.resolve(process.env.OPENCLAW_STATE_DIR || path.join(process.env.OPENCLAW_HOME || os.homedir(), ".openclaw"));
@@ -24,7 +29,7 @@ export function options(known, flags) {
 }
 
 const quote = (a) => (/^[\w./:\\-]+$/.test(a) ? a : `"${a}"`);
-export const commandLine = (args) => ["openclaw", ...args].map(quote).join(" ");
+export const commandLine = (args, program = "openclaw") => [program, ...args].map(quote).join(" ");
 
 // Runs openclaw with args. program: another way to start it, the path of its openclaw.mjs. On Windows openclaw is a .cmd
 // file, which only a shell starts, so an argument the shell could read differently is refused.
