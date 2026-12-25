@@ -4,6 +4,10 @@ Each entry lists what changed. **Upgrade steps** at the end of an entry cover bo
 
 ## Unreleased
 
+- **A long command no longer gets past the command guard by outlasting it.** Claude Code runs a command when its hook takes more than 10 seconds, and a script of 17 KB in `bash <<'E'` could take that long. The guard now reads such a script several times faster. What it can't read in about 6 seconds it refuses, and says so: write the script to a file and run that file, or split the command. A command over 400,000 characters is refused at once.
+  - **Upgrade steps:** none in Claude Code. With OpenClaw, install the plugin again, since it holds copies of the guard scripts: run the `openclaw plugins install` command that `node .openclaw/setup.mjs` prints, then `openclaw gateway restart`.
+- **A `<<E` that opens no heredoc hides nothing from the command guard.** After `git commit -m 'see <<E'`, the lines up to `E` were read as a heredoc's text, so a `git push --force` there passed. The guard now reads a `<<` as the shell does: in a quoted string, a comment, arithmetic or `${...}` it is text, and the lines after it are commands. Commit messages and files written with a real heredoc pass as before, also with a delimiter such as `'END-1'`.
+  - **Upgrade steps:** none in Claude Code. With OpenClaw, install the plugin again, since it holds copies of the guard scripts: run the `openclaw plugins install` command that `node .openclaw/setup.mjs` prints, then `openclaw gateway restart`.
 - **The README says App Director is for apps of any size.** It called it a workflow for small apps.
   - **Upgrade steps:** none.
 - **Seven more ways past the approval gate for records are closed.**

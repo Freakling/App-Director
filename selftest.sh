@@ -5357,6 +5357,86 @@ EOF
   fi
   guard_report "$slow_fail" "the guard is too slow on a long body that names bash.exe and git.exe -c, reads a here-string's body as commands, or exits non-zero on one" "the guard reads a 14 KB heredoc and here-string that name bash.exe and git.exe -c, each in under 5 seconds, the here-string in about the heredoc's time:$slow_times"
 
+  # A long script a shell runs gets an answer in time (Director-Driven-Development B100): a hook that runs past its 10 seconds blocks
+  # nothing. 290 lines with substitutions (about 17 KB) in bash <<'E', ending in a force push, are refused; without the push they pass,
+  # or are refused as too long on a slow machine, never without an answer; and so is one of 70 KB. Each in 9 seconds or less, side
+  # by side. The lines are escaped once and repeated as JSON, since json_str walks its text a character at a time.
+  slow_fail=""
+  if [ -f .claude/hooks/guard-commands.sh ]; then
+    json_str $'x="$(basename "$(dirname "$f")")"; echo "$x" | sed "s/a/b/"\n'
+    slow_body=""; for ((si = 0; si < 290; si++)); do slow_body+="$JSON_STR"; done
+    slow_head='{"session_id":"s","tool_name":"Bash","tool_input":{"command":"bash <<'"'E'"'\n'
+    printf '%s%sgit push --force\nE"}}' "$slow_head" "$slow_body" > "$guard_dir/slow-push.json"
+    printf '%s%secho done\nE"}}' "$slow_head" "$slow_body" > "$guard_dir/slow-plain.json"
+    printf '%s%s%s%s%sgit push --force\nE"}}' "$slow_head" "$slow_body" "$slow_body" "$slow_body" "$slow_body" > "$guard_dir/slow-huge.json"
+    for slow_case in push plain huge; do
+      (
+        slow_t0=$SECONDS
+        bash .claude/hooks/guard-commands.sh < "$guard_dir/slow-$slow_case.json" > /dev/null 2> "$guard_dir/slow-$slow_case.err"; slow_rc=$?
+        printf '%s %s\n' "$slow_rc" "$((SECONDS - slow_t0))" > "$guard_dir/slow-$slow_case.rc"
+      ) &
+    done
+    wait
+    for slow_case in push plain huge; do
+      read -r slow_rc slow_s < "$guard_dir/slow-$slow_case.rc"
+      [ "$slow_s" -le 9 ] || slow_fail="$slow_fail"$'\n'"  ($slow_case) the guard took ${slow_s}s, over 9 seconds"
+      [ "$slow_rc" = 2 ] || { [ "$slow_case" = plain ] && [ "$slow_rc" = 0 ]; } || slow_fail="$slow_fail"$'\n'"  ($slow_case) the guard exited $slow_rc"
+      if [ "$slow_case" = plain ] && [ "$slow_rc" = 2 ] && ! grep -q "too long for the guard to read in time.*Write the script to a file" "$guard_dir/slow-plain.err"; then
+        slow_fail="$slow_fail"$'\n'"  (plain) refused without saying it is too long: $(<"$guard_dir/slow-plain.err")"
+      fi
+    done
+    rm -f "$guard_dir"/slow-*
+  fi
+  guard_report "$slow_fail" "the guard gives no answer in time on a long script a shell runs, passes one with a force push, or refuses a plain one without a reason (B100)" "the guard answers in 9 seconds or less on a long script a shell runs, and refuses one with a force push or one it can't read in time (B100)"
+  git_fail=""
+  # A command over 3000 characters is read by a second bash, whose block, ask and pass reach the caller.
+  if [ -f .claude/hooks/guard-commands.sh ]; then
+    slow_body=""; for ((si = 0; si < 70; si++)); do slow_body+=$'# a comment of about fifty characters, to be long\n'; done
+    guard 2 "$slow_body"$'git push --force' Bash 'force-push'
+    guard 0 "$slow_body"$'git status'
+    slow_out="$(printf '{"tool_name":"Bash","tool_input":{"command":"%sgit push origin main"}}' "${slow_body//$'\n'/\\n}" | bash .claude/hooks/guard-commands.sh 2>/dev/null)"
+    [[ $slow_out == '{"hookSpecificOutput"'*'"ask"'*'push to main'* ]] || git_fail=$'\n'"  a long command with a push to main isn't asked about: $slow_out"
+  fi
+  guard_run
+  guard_report "$git_fail" "the guard's answer on a command over 3000 characters is lost" "the guard's block, ask and pass on a command over 3000 characters reach the caller"
+
+  # A << opens a heredoc only where the shell reads one (Director-Driven-Development B99): not in a quoted string, a comment,
+  # arithmetic, ${...} or an array's subscript, so the lines after it are commands. A quoted delimiter is read whole.
+  git_fail=""
+  if [ -f .claude/hooks/guard-commands.sh ]; then
+    for cmd in \
+        $'git commit -m \'see <<E\'\ngit push --force\nE' \
+        $'git commit -m "see <<E"\ngit push --force\nE' \
+        $'git commit -m \'see <<E\'\nrm director/notes.md\nE' \
+        $'git commit -m \'line one\nsee <<E\nend\'\ngit push --force\nE' \
+        $'git commit -m $\'it\\\'s <<E\'\ngit push --force\nE' \
+        $'git commit -m "a <<E"\nbash -c \'git push --force\'\nE' \
+        $'git commit -m \'<<\'; bash <<\'E\'\ngit push --force\nE' \
+        $'git status # see <<E\ngit push --force\nE' \
+        $'cat > n.txt $((1<<E))\ngit push --force\nE' \
+        $'cat $[1<<E]\ngit push --force\nE' \
+        $'cat ${x:-<<E}\ngit push --force\nE' \
+        $'cat <<\'E X\'\nhi\nE X\ngit push --force\nE' \
+        $'cat > n.txt <<\'E.x\'\nhi\nE.x\ngit push --force\nE' \
+        $'echo \'see <<E\'\nsleep 900\nE'; do
+      guard 2 "$cmd"
+    done
+    guard 2 $'git commit -m "see <<E"\ngit push --force\nE' PowerShell
+    for cmd in \
+        $'git commit -F - <<\'E\'\nit\'s: git push --force is refused\nE' \
+        $'git commit -m "$(cat <<\'E\'\nit\'s: git push --force is refused\nE\n)" -- a.js && ls' \
+        $'# it\'s a comment\ngit commit -m "it\'s" -F - <<E\ngit push --force\nE' \
+        $'git commit -F - <<-\\E 2>&1 | tail -3\ngit push --force\n\tE' \
+        $'x=$((1 + 2)); (cd src; cat > n.txt <<"E"\ngit push --force\nE\n)' \
+        $'git commit -F - <<\'END-1\'\ngit push --force\nEND-1' \
+        $'git commit -m "see <<E"\ngit status' \
+        "git commit -m 'says git push --force is refused'"; do
+      guard 0 "$cmd"
+    done
+  fi
+  guard_run
+  guard_report "$git_fail" "the guard hook takes a << that opens no heredoc for one, or misses one that does (B99)" "the guard hook reads the lines after a << in a quoted string, a comment or arithmetic as commands, and a real heredoc's as its body (B99)"
+
   # A command name written as a path (Director-Driven-Development T292): a quoted name with a space in its path, or an unquoted backslash
   # path that starts with a drive, ., .., ~ or two backslashes, is read as its last part (git.exe is git) in the Bash and the PowerShell
   # tool, after a prefix, a separator or a call operator. A path that is an argument, a message or a body nothing runs is text, and an

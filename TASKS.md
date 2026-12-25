@@ -4,9 +4,21 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T69 · B23 · R1
+**Next IDs:** T69 · B25 · R1
 
 ## Queue
+
+### B24 · A long script outlasts the command guard and runs unjudged · done · M · agent · high
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
+- Repro: give the command guard a 17 KB `bash <<'E'` body with many `$(...)` that ends in `git push --force` → expected: refused within the hook's 10 seconds / actual: no answer after 25 s, and a hook that times out blocks nothing
+- Source: Director-Driven-Development B100
+- Brief: Scope › Planned framework changes
+
+### B23 · A `<<E` in a commit message hides the commands after it from the command guard · done · S · agent · high
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md
+- Repro: give the command guard `git commit -m 'see <<E'`, then the line `git push --force`, then the line `E` → expected: refused / actual: it passed as a heredoc's text
+- Source: Director-Driven-Development B99
+- Brief: Scope › Planned framework changes
 
 ### T68 · The README says App Director is for apps of any size · done · XS · agent
 - Touches: README.md, CLAUDE.md, CHANGELOG.md
