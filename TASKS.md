@@ -4,9 +4,15 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T71 · B36 · R1
+**Next IDs:** T71 · B37 · R1
 
 ## Queue
+
+### B36 · The doctor's model test crashes when Windows still holds its temporary folder · done · S · agent · med
+- Touches: framework/.openclaw/openclaw.mjs, framework/.openclaw/qualify.mjs, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md
+- Repro: on Windows, run `node .openclaw/doctor.mjs --model <model>` and let a session hang until the time limit → expected: it counts as a missed try and the test goes on / actual: the test stopped with `EPERM, Permission denied` and gave no result
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B115
 
 ### B35 · The prototype procedure doesn't say how to open a prototype's session in OpenClaw · done · S · agent · low
 - Touches: framework/.app-director/procedures/prototype.md, selftest.sh, CHANGELOG.md, TASKS.md

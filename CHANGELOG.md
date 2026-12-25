@@ -2,6 +2,11 @@
 
 Each entry lists what changed. **Upgrade steps** at the end of an entry cover both framework fixes and app-owned file updates (AGENTS.md, TASKS.md, product/brief.md), so every project reaches the same capability level after upgrading. Onboarding carries them out; the fast upgrade mode runs only these steps, and the full mode also re-checks everything as if newly installed.
 
+## Unreleased
+
+- **OpenClaw's model test no longer stops when a session hangs.** The session counts as one missed try, and the test goes on. A temporary folder that a program still uses is named, so that you can delete it later. Before, the test ended with an error and no result.
+  - **Upgrade steps:** none.
+
 ## 1.19.0 (2026-12-25)
 
 - **In OpenClaw on Windows, a script started by its path is refused.** Windows doesn't run a `.sh` file that way: it prints nothing and ends cleanly, which a model can take for a passed check. The agent is now told to type `bash tools/check.sh` instead.
