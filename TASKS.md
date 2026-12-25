@@ -4,9 +4,76 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T70 · B26 · R1
+**Next IDs:** T71 · B36 · R1
 
 ## Queue
+
+### B35 · The prototype procedure doesn't say how to open a prototype's session in OpenClaw · done · S · agent · low
+- Touches: framework/.app-director/procedures/prototype.md, selftest.sh, CHANGELOG.md, TASKS.md
+- Repro: in OpenClaw, ask for `/prototype quick-add` and follow Start, step 4 → expected: the steps to talk to an agent in the new folder / actual: it named Claude Code only, and the plugin refuses a session started in another folder
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B95
+
+### B34 · The doctor's model test runs without the programs setup saved · done · XS · agent · low
+- Touches: framework/.openclaw/doctor.mjs, framework/.openclaw/qualify.mjs, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md
+- Repro: in a terminal without Git's bash on its PATH, run `node .openclaw/doctor.mjs --models` → expected: the test agents find the programs setup saved for the project's agents / actual: they had only the terminal's PATH, so a model could fail for want of bash
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B106
+
+### B33 · After an approval, the notice says no approval covers lines while they are being written · done · S · agent · low
+- Touches: framework/.claude/hooks/record-watch.sh, framework/tools/records.sh, selftest.sh, CHANGELOG.md, TASKS.md
+- Repro: approve a summary, then write only some of its lines → expected: the notice says the approval is in place and which approved lines are still missing / actual: it said that no approval of the human's covers them
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B109
+
+### T70 · Merging a pull request asks first · done · S · agent
+- Touches: framework/.claude/hooks/guard-commands.sh, framework/.app-director/rules.md, README.md, selftest.sh, CHANGELOG.md, TASKS.md
+- Done when: `gh pr merge`, and the same through `gh api`, ask the human first, as a push to main does (test) · reading a pull request doesn't ask (test) · the selftest passes (check)
+- Brief: Scope › Planned framework changes
+- Stories: none
+- Source: Director-Driven-Development T382
+
+### B32 · A push that names many branches can be refused as too long on a busy machine · done · S · agent · low
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md, TASKS.md
+- Repro: with the machine busy, give the guard a `git push` with nine words → expected: judged as quickly as a push with two / actual: it started git twice per word in each of three readings, which can pass the guard's 6 seconds
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B102
+
+### B31 · A commit message that puts a reader's name before a secret file's is refused · done · S · agent · low
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md, TASKS.md
+- Repro: give the guard `git commit -m` with a message that says "more" and then names an env file → expected: it passes, since a message reads nothing / actual: refused as a read
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B105
+
+### B30 · Rarer ways to run printed text or a moved folder get past the command guard · done · S · agent · low
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md, TASKS.md
+- Repro: give the guard `bash <(echo '...')`, `echo '...' > >(bash)`, `echo '...' | bash -c 'bash'` or `f() { echo '...'; }; f | bash` with a force push as the text, or `f() { rm notes.md; }; cd director; f` → expected: refused / actual: they passed
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B107
+
+### B29 · After a cd to a folder that doesn't exist, the command guard loses track of the folder · done · S · agent · low
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md, TASKS.md
+- Repro: with no `director/art`, give the guard `cd director; cd art; rm a.md` → expected: refused, since the shell is still in `director/` / actual: it passed
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B110
+
+### B28 · In OpenClaw on Windows, nothing tells the agent how to write the Approved line in PowerShell · done · S · agent · med
+- Touches: framework/.openclaw/plugin/core.js, tests/openclaw-plugin.mjs, CHANGELOG.md, TASKS.md
+- Repro: in OpenClaw on Windows, commit approved lines with the `Approved:` line quoted as in Bash → expected: the commit goes through / actual: PowerShell split the line at its inner quotes and git failed with a pathspec error
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B108
+
+### B27 · In OpenClaw, agents get stuck on `cd <folder> && bash tools/check.sh` · done · S · agent · med
+- Touches: framework/.openclaw/plugin/core.js, tests/openclaw-plugin.mjs, CHANGELOG.md, TASKS.md
+- Repro: an OpenClaw agent in its project's folder runs `cd <that folder> && bash tools/check.sh` → expected: it is told that it is already in the folder and to run `bash tools/check.sh` alone / actual: OpenClaw answered "approval cannot safely bind this command", also when the human would have said yes
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B111
+
+### B26 · In OpenClaw on Windows, running a script by its path looks like a pass · done · S · agent · med
+- Touches: framework/.openclaw/plugin/core.js, tests/openclaw-plugin.mjs, CHANGELOG.md, TASKS.md
+- Repro: on Windows, an OpenClaw agent runs `tools\check.sh` by its path, with no `bash` in front → expected: the call is refused, with `bash tools/check.sh` as the command to use / actual: it printed nothing and ended cleanly, which the model reported as a pass
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B112
 
 ### B25 · A command piped into a shell, and a cd in a function or a case, get past the command guard · done · M · agent · med
 - Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, tests/openclaw-plugin.mjs, CHANGELOG.md

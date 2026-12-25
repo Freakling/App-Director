@@ -17,7 +17,9 @@
 #          from the last commit, or is new, bash tools/records.sh check --worktree lists the lines no approval covers, and the
 #          assistant is told at once, whatever wrote them (the file tools, sed -i, a node -e or python -c one-liner, a shell
 #          redirect, or the human): which lines, that a commit with them will be refused, and what to do, which depends on
-#          who wrote them, which the hook can't know. A subagent is told that it never writes records. The list each
+#          who wrote them, which the hook can't know. Lines of an approved summary that is only partly written are told
+#          apart: the approval is in place, and the approved lines still missing are listed. A subagent is told that it
+#          never writes records. The list each
 #          session (and each subagent) was told is kept, so the same lines aren't reported after every call; once the record
 #          files match the last commit again it is cleared.
 # The record paths are the defaults (always), the working copy's tools/check.cfg's, and while tools/check.cfg differs from
@@ -157,26 +159,54 @@ case $? in
   1) ;;
   *) exit "$rc" ;;
 esac
-list=""
+# The check prints each uncovered line with its reason under it, and then, for each approved summary the change has only
+# part of, the lines it lacks. list: the lines no approval covers; part: those of such a summary; missing: what it lacks.
+list=""; part=""; missing=""; ids=""; entry=""; lacking=0
+part_re='; summary S[0-9]+ has this line, but the commit doesn.t apply all of S[0-9]+ \(below\)\)$'
+lack_re='^records: the commit applies only part of summary (S[0-9]+),'
 while IFS= read -r line; do
   case "$line" in
     "records: to go on:"*) break ;;
-    "  "[!\ ]*) list="$list$line
-" ;;
+    "      ("*)
+      if [[ $line =~ $part_re ]]; then part="$part$entry
+"
+      elif [ -n "$entry" ]; then list="$list$entry
+"
+      fi
+      entry="" ;;
+    "  "[!\ ]*) if [ "$lacking" -eq 1 ]; then missing="$missing$line
+"; else entry="$line"; fi ;;
+    *) if [[ $line =~ $lack_re ]]; then ids="$ids ${BASH_REMATCH[1]}"; lacking=1; fi ;;
   esac
 done <<< "$out"
-[ -n "$list" ] || exit "$rc"
+[ -n "$list$part" ] || exit "$rc"
+seen="$list"; [ -z "$part" ] || seen="$list--- part of$ids
+$part--- missing
+$missing"
 last=""; [ -f "$told" ] && IFS= read -r -d '' last < "$told"
-[ "$last" = "$list" ] && exit "$rc"
-{ [ -d "$cs" ] || mkdir -p "$cs" 2>/dev/null; } && printf '%s' "$list" > "$told"
+[ "$last" = "$seen" ] && exit "$rc"
+{ [ -d "$cs" ] || mkdir -p "$cs" 2>/dev/null; } && printf '%s' "$seen" > "$told"
 {
-  echo "App Director: these record lines differ from the last commit, and no approval of the human's covers them:"
-  printf '%s' "$list"
-  echo "A commit with them will be refused."
-  if [ -n "$agent" ]; then
-    echo "You are a subagent, and a subagent never writes records: if you wrote these lines, take them out again and report their text to the session that started you instead."
-  else
-    echo "If you wrote these lines, take them out again, or register them as a summary with \`bash tools/records.sh summary <file>\` (the file holds \"## <path>\" and \"+ <line>\" or \"- <line>\" lines), show the human its lines word for word with its id, and wait for their approval. If the human wrote them, leave them and tell the human: they commit an edit of their own after running \`bash tools/records.sh approve --staged\` in their own terminal (.app-director/rules.md › The human decides)."
+  if [ -n "$list" ]; then
+    echo "App Director: these record lines differ from the last commit, and no approval of the human's covers them:"
+    printf '%s' "$list"
+    echo "A commit with them will be refused."
+    if [ -n "$agent" ]; then
+      echo "You are a subagent, and a subagent never writes records: if you wrote these lines, take them out again and report their text to the session that started you instead."
+    else
+      echo "If you wrote these lines, take them out again, or register them as a summary with \`bash tools/records.sh summary <file>\` (the file holds \"## <path>\" and \"+ <line>\" or \"- <line>\" lines), show the human its lines word for word with its id, and wait for their approval. If the human wrote them, leave them and tell the human: they commit an edit of their own after running \`bash tools/records.sh approve --staged\` in their own terminal (.app-director/rules.md › The human decides)."
+    fi
+  fi
+  if [ -n "$part" ]; then
+    echo "App Director: the human's approval of summary${ids} is in place. These of its lines are written:"
+    printf '%s' "$part"
+    echo "and these approved lines are still missing:"
+    printf '%s' "$missing"
+    if [ -n "$agent" ]; then
+      echo "You are a subagent, and a subagent never writes records: don't write the missing lines, and if you wrote any of the others, take them out again and report to the session that started you."
+    else
+      echo "Write them exactly as approved: an approval covers a commit only with all its summary's lines, so a commit now would be refused."
+    fi
   fi
 } >&2
 exit 2

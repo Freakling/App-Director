@@ -2,6 +2,31 @@
 
 Each entry lists what changed. **Upgrade steps** at the end of an entry cover both framework fixes and app-owned file updates (AGENTS.md, TASKS.md, product/brief.md), so every project reaches the same capability level after upgrading. Onboarding carries them out; the fast upgrade mode runs only these steps, and the full mode also re-checks everything as if newly installed.
 
+## 1.19.0 (2026-12-25)
+
+- **In OpenClaw on Windows, a script started by its path is refused.** Windows doesn't run a `.sh` file that way: it prints nothing and ends cleanly, which a model can take for a passed check. The agent is now told to type `bash tools/check.sh` instead.
+  - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
+- **In OpenClaw, agents no longer get stuck on a `cd` to the folder they are already in.** OpenClaw refuses such a command even when you approve it. The agent now gets the command to run instead, and every agent is told from the start how to run commands.
+  - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
+- **In OpenClaw on Windows, the agent knows how to write the `Approved:` line of a commit.** PowerShell splits a message at its double quotes, so the commit failed. The agent is now shown the form that arrives unchanged.
+  - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
+- **The command guard follows a `cd` that fails.** After a `cd` to a folder that doesn't exist, the shell stays where it was, and the guard now knows that. Before, a command could then delete files in `director/`.
+  - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
+- **The command guard reads more ways to run text.** It judges text that reaches a shell through `<( )`, `>( )`, a shell inside `-c` or a function, and a function that is called in another folder. A heredoc that a `case` branch writes to a file is no longer read as commands.
+  - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
+- **Text that only mentions a secret file is no longer refused.** A commit message, a pull request's text or a note that names `.env` or a key file passes, and so does code such as `event.key` written to a file. Reading such a file is refused as before.
+  - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
+- **A push of many branches is judged faster.** The guard asks git once for what it needs, instead of several times for each branch, so a busy machine no longer makes it refuse such a push.
+  - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
+- **Merging a pull request asks you first,** as a push to main does. That covers `gh pr merge`, automatic merging and the same through `gh api`. Looking at a pull request doesn't ask.
+  - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
+- **When an approved summary is only partly written, the notice says so.** It says that the approval is in place and lists the approved lines that are still missing. Before, it said that no approval covered the lines, and the assistant could take them out again. Lines without an approval are reported as before.
+  - **Upgrade steps:** none.
+- **OpenClaw's model test finds the same programs as your agents.** `node .openclaw/doctor.mjs --models` now uses the program folders that setup saved for the project's agents. Before, a model could fail only because your terminal didn't find Git's bash.
+  - **Upgrade steps:** none.
+- **The prototype procedure covers OpenClaw.** It says how to give a prototype agents of its own, so that you can talk to one in the prototype's folder, and how to remove them when the prototype is removed.
+  - **Upgrade steps:** none.
+
 ## 1.18.0 (2026-12-25)
 
 - **In OpenClaw, the project's agents keep their temporary files out of your app, keep no memory outside it, and find the programs they need.** OpenClaw gives each agent a workspace, a folder of its own outside the project.

@@ -751,7 +751,7 @@ BEGIN {
     print "  " UP[u] ": " US[u] " " UT[u]
     k = UP[u] SUBSEP US[u] SUBSEP UT[u]
     note = ""
-    if ((k in HASL) && !(HASL[k] in USE)) {
+    if ((k in HASL) && !(HASL[k] in USE) && ++PSEEN[k] <= AC[HASL[k], k]) {
       a = HASL[k]; note = "summary " a " has this line, but the commit doesn\047t apply all of " a " (below)"
       if (!(a in PSHOWN)) { PSHOWN[a] = 1; PART[++npart] = a }
     }
