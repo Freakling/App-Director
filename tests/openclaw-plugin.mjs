@@ -155,6 +155,69 @@ check("a push of another branch doesn't", (await call("exec", { command: "git pu
 const deploy = await call("exec", { command: "npx vercel --prod" });
 check("so does a deploy to production", deploy?.requireApproval?.description.includes("deploy to production") === true && !deploy.block, deploy ?? "passed");
 
+// What OpenClaw's exec can't do or does silently wrong, refused with what to type instead. The last argument says whether
+// this is Windows, so both are tested on every system.
+const exec = (command, windows, workdir) => judge(app, { toolName: "exec", params: { command, workdir } }, { sessionKey: "agent:ddd:main" }, undefined, "", windows);
+const slashed = app.replace(/\\/g, "/");
+for (const [command, instead] of [
+  [`${path.join(app, "tools", "check.sh")}`, "`bash tools/check.sh`"],
+  [".\\tools\\check.sh --fast", "`bash tools/check.sh --fast`"],
+  ["tools/check.sh", "`bash tools/check.sh`"],
+  ['"./tools/check.sh" --if-changed', "`bash tools/check.sh --if-changed`"],
+  [`& '${slashed}/tools/records.sh' trailer`, "`bash tools/records.sh trailer`"],
+  ["git status; .\\tools\\check.sh", "`bash tools/check.sh`"],
+  ["C:\\elsewhere\\run.sh", "`bash C:/elsewhere/run.sh`"],
+]) {
+  const r = await exec(command, true);
+  check(`on Windows a script started by its path is refused: ${command}`, r?.block === true && r.blockReason.includes(instead), r ?? "passed");
+}
+for (const command of ["bash tools/check.sh", "git add tools/check.sh", "cat tools/check.sh", 'git commit -m "say what tools/check.sh; ./tools/check.sh do"', "git status # then ./tools/check.sh", "git add `\n  tools/check.sh"]) {
+  const r = await exec(command, true);
+  check(`and this passes: ${command.replace(/\n/g, "\\n")}`, r === undefined, r);
+}
+check("on Mac and Linux a script runs by its path", (await exec("./tools/check.sh", false)) === undefined && (await exec("tools/check.sh --fast", false)) === undefined);
+const here = [
+  [`cd ${slashed} && bash tools/check.sh`, true],
+  [`cd "${app}"; bash tools/check.sh`, true],
+  [`Set-Location -Path '${app}\\' ; bash tools/check.sh`, true],
+  [`sl '${slashed}/' && bash tools/check.sh`, true],
+  ["pushd . && bash tools/check.sh", true],
+  ["cd ./ && bash tools/check.sh", false],
+  ...(/^[a-z]:/i.test(app) ? [[`cd /${app[0].toLowerCase()}${slashed.slice(2)} && bash tools/check.sh`, true], [`cd ${slashed.toUpperCase()} && bash tools/check.sh`, true]] : []),
+  [`cd ${slashed} && bash tools/check.sh`, false],
+];
+for (const [command, windows] of here) {
+  const r = await exec(command, windows);
+  check(`a cd to the folder the agent is in is refused: ${command}${windows ? " (Windows)" : ""}`, r?.block === true && r.blockReason.includes("already in this folder") && r.blockReason.includes("run just `bash tools/check.sh`"), r ?? "passed");
+}
+const both = await exec(`cd ${slashed} && .\\tools\\check.sh`, true);
+check("and a script by its path after it is named with bash", both?.blockReason?.includes("run just `bash tools/check.sh`") === true, both ?? "passed");
+for (const [command, workdir] of [["cd product && git status"], [`cd ${slashed}/product; git status`], ["cd .. && git status"], [`cd ${slashed} && git status`, "product"], [`cd ${slashed}`]]) {
+  const r = await exec(command, false, workdir);
+  check(`a cd elsewhere or alone is left as it is: ${command}${workdir ? ` in ${workdir}` : ""}`, r === undefined, r);
+}
+const reset = await exec(`cd ${slashed} && git reset --hard`, true), pushed = await exec(`cd ${slashed} && git push origin main`, false);
+check("the guard's refusal wins over the hint", reset?.block === true && reset.blockReason.includes("git reset") && !reset.blockReason.includes("already in this folder"), reset ?? "passed");
+check("and what it would ask the human about gets the hint first", pushed?.block === true && pushed.blockReason.includes("run just `git push origin main`"), pushed ?? "passed");
+check("every agent is told how to run commands", ["ddd", "ddd-builder", "ddd-reviewer", "ddd-researcher"].every((id) => sessionContext(app, id).includes("You are already in the app's folder") && sessionContext(app, id).includes("`bash tools/check.sh`")));
+// PowerShell splits an Approved: line at its double quotes, so on Windows the agent is told how to write it.
+const example = (id, windows) => /`(git commit -m 'docs: [^`]+) -- <paths>`/.exec(sessionContext(app, id, [], {}, "", windows))?.[1];
+const written = example("ddd", true);
+check("on Windows the project's agent is told how to write an Approved: line", written?.includes('\\"Approve S3\\"') === true && !example("ddd", false) && !example("ddd-reviewer", true));
+check("and such a commit passes the guards", Boolean(written) && (await exec(`${written} -- src/x.txt`, true)) === undefined);
+if (process.platform === "win32") {
+  const repo = path.join(claw, "quoting");
+  fs.mkdirSync(repo);
+  const inRepo = (...args) => spawnSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd: repo, encoding: "utf8" });
+  inRepo("init", "-q"); inRepo("config", "user.name", "t"); inRepo("config", "user.email", "t@example.invalid"); inRepo("config", "commit.gpgsign", "false");
+  fs.writeFileSync(path.join(repo, "x"), "x");
+  inRepo("add", "x");
+  // Windows PowerShell 5.1, which OpenClaw's exec runs when PowerShell 7 isn't installed.
+  spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(`${written} -- x`, "utf16le").toString("base64")], { cwd: repo, encoding: "utf8" });
+  const got = inRepo("log", "-1", "--format=%B").stdout.trim();
+  check("and PowerShell hands git the line unchanged", got.split("\n").at(-1) === 'Approved: S3 2026-12-25 "Approve S3" 1a2b3c4d', got);
+}
+
 const missing = await runGuard(app, "no-such-guard.sh", { tool_input: {} });
 check("a guard that can't run blocks the call", missing?.block === true && missing.blockReason.includes("couldn't run"), missing ?? "passed");
 check("a patch's paths include a move", patchPaths("*** Update File: a b.txt\n*** Move to: director/c.txt\n").join("|") === "a b.txt|director/c.txt");

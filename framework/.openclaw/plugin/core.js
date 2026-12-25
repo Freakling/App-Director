@@ -356,10 +356,66 @@ const ENV = [
 ];
 const refusedEnv = (env) => Object.entries(env ?? {}).filter(([n, v]) => !ENV.some(([name, value]) => name.test(n) && value.test(String(v)))).map(([n]) => n);
 
+// --- commands that would get the agent stuck, or look like they passed -------------------------------
+// A path as one form to compare and to name: forward slashes, none at the end, Git Bash's /c/x as c:/x on Windows, and a
+// relative one taken from the folder from.
+function plainPath(from, file, windows) {
+  let p = expandHome(file).replace(/\\/g, "/");
+  if (windows) p = p.replace(/^\/(?:(?:cygdrive|mnt)\/)?([a-z])(?=\/|$)/i, "$1:");
+  if (!/^([a-z]:|\/)/i.test(p)) p = `${from.replace(/\\/g, "/")}/${p}`;
+  return path.posix.normalize(p).replace(/(?<=.)\/+$/, "");
+}
+const unquoted = (word) => word.replace(/^(["'])(.*)\1$/, "$2");
+
+// A PowerShell command's here-strings, comments, words and what ends a command, so that only the word a command starts
+// with is taken for the program it runs.
+const PARTS = /@(["'])\r?\n[\s\S]*?\n\1@|#[^\n]*|&&|\|\||[;&|(){}\n]|(?:"(?:`.|[^"`])*"|'[^']*'|`.|>&\d|[^\s;&|(){}"'`#])(?:"(?:`.|[^"`])*"|'[^']*'|`.|>&\d|[^\s;&|(){}"'`])*/g;
+const ENDS = /^(&&|\|\||[;&|(){}\n])$/;
+
+// The first .sh file a command starts by its path: where that call is in the command, and what to type for it. Windows
+// doesn't run one that way, and exec then ends cleanly without a word.
+function scriptByPath(from, command) {
+  const parts = [...command.replace(/`\r?\n/g, (m) => " ".repeat(m.length)).matchAll(PARTS)]; // a backtick goes on to the next line
+  let starts = true, lead;
+  for (let i = 0; i < parts.length; i++) {
+    const [text] = parts[i];
+    if (ENDS.test(text)) { starts = true; lead = text === "&" ? parts[i].index : undefined; continue; }
+    if (!starts || text.startsWith("#")) continue;
+    if (text === ".") { lead = parts[i].index; continue; }
+    starts = false;
+    const file = unquoted(text);
+    if (!/[\\/]/.test(file) || !/\.sh$/i.test(file)) continue;
+    const args = [];
+    let end = parts[i].index + text.length;
+    for (let j = i + 1; j < parts.length && !ENDS.test(parts[j][0]) && !parts[j][0].startsWith("#"); j++) {
+      args.push(parts[j][0]);
+      end = parts[j].index + parts[j][0].length;
+    }
+    const full = plainPath(from, file, true), base = `${plainPath(from, ".", true)}/`;
+    const name = full.toLowerCase().startsWith(base.toLowerCase()) ? full.slice(base.length) : full;
+    return { at: lead ?? parts[i].index, end, typed: ["bash", /[\s'"]/.test(name) ? `"${name}"` : name, ...args].join(" ") };
+  }
+  return undefined;
+}
+
+const CD_FIRST = /^\s*(?:cd|set-location|sl|pushd)\s+(?:-(?:literal)?path\s+)?("[^"]*"|'[^']*'|[^\s;&|"']+)\s*(?:&&|;)\s*(\S[\s\S]*)$/i;
+
+// Why this command is to be typed another way, or "". OpenClaw refuses a cd joined to a command even when the human
+// approves it, so one to the folder the command already starts in is named here first.
+function retype(root, workdir, command, windows, powershell) {
+  const from = plainPath(root, workdir || ".", windows), cd = CD_FIRST.exec(command);
+  const same = (a, b) => (windows ? a.toLowerCase() === b.toLowerCase() : a === b);
+  const here = cd && same(plainPath(from, unquoted(cd[1]), windows), from);
+  const rest = here ? cd[2] : command;
+  const script = powershell ? scriptByPath(from, rest) : undefined;
+  if (here) return `you're already in this folder, run just \`${script ? rest.slice(0, script.at) + script.typed + rest.slice(script.end) : rest}\``;
+  return script ? `on Windows a .sh file started by its path doesn't run and prints nothing, which looks like a pass. Type \`${script.typed}\` instead` : "";
+}
+
 // Judges one tool call of an agent that works in the project at root; projectOfAgent gives another agent's project.
 // Undefined lets it pass.
-// noBuild: why the session's model may not build (mayBuild).
-export async function judge(root, event, ctx = {}, projectOfAgent = undefined, noBuild = "") {
+// noBuild: why the session's model may not build (mayBuild). windows: whether exec runs PowerShell there.
+export async function judge(root, event, ctx = {}, projectOfAgent = undefined, noBuild = "", windows = WINDOWS) {
   const tool = toolOf(event);
   const p = tool === "exec" || tool === "bash" ? { ...event.params, command: tidy(event.params?.command), workdir: tidy(event.params?.workdir) } : event.params ?? {};
   const who = whoOf(ctx);
@@ -413,7 +469,10 @@ export async function judge(root, event, ctx = {}, projectOfAgent = undefined, n
     const dir = typeof p.workdir === "string" && p.workdir && path.resolve(root, expandHome(p.workdir)) !== root ? p.workdir : "";
     if (/['\r\n]/.test(dir)) return refuse("App Director: blocked: a workdir with a quote or a line break. Use a plain path.");
     const command = dir ? `cd '${dir.replace(/\\/g, "/")}'\n${p.command}` : p.command;
-    return runGuard(root, "guard-commands.sh", { ...who, tool_name: shellOf(tool), tool_input: { command } });
+    const answer = await runGuard(root, "guard-commands.sh", { ...who, tool_name: shellOf(tool), tool_input: { command } });
+    if (answer?.block) return answer; // the guard's own refusal says more than how to type it
+    const other = retype(root, p.workdir, p.command, windows, windows && tool === "exec");
+    return other ? refuse(`App Director: blocked: ${other}.`) : answer;
   }
   if (tool === "read") {
     if (named(p).some((file) => readings(root, file).some(isSecretFile))) {
@@ -466,6 +525,13 @@ function roleContext(id, team) {
   return ready.length ? ["## Your agents", `Start them with \`sessions_spawn\`, always with \`model\`: ${ready.map((r) => `the ${r} is agentId "${me}-${r}"`).join(", ")}.`] : [];
 }
 
+// How to run a command in OpenClaw, and on Windows, for the agent that commits, how to write an Approved: line, whose
+// quotes PowerShell 5.1 would otherwise take apart.
+function commandsContext(id, windows) {
+  const commits = windows && !roleOf(id) && "A commit message with double quotes, as an `Approved:` line has, is split apart by PowerShell. Give each line its own `-m` in single quotes and write each double quote in it as `\\\"`: `git commit -m 'docs: the change' -m 'Approved: S3 2026-12-25 \\\"Approve S3\\\" 1a2b3c4d' -- <paths>`. Take the line from `bash tools/records.sh trailer` and change nothing else in it, except that an apostrophe is doubled. If the commit is refused because the message kept the backslashes, this is PowerShell 7: write plain double quotes.";
+  return ["## Running commands", "You are already in the app's folder, so run one plain command at a time, without a `cd` in front. Start scripts with `bash`, for example `bash tools/check.sh`.", commits];
+}
+
 // Where files go. The workspace is the agent's own folder in OpenClaw, whose prompt calls it the place for its memory.
 function filesContext(root, id, workspace) {
   const memory = "Nothing about the project is remembered outside it: a decision goes in the project's records, never in OpenClaw's memory, MEMORY.md or another file of yours.";
@@ -479,7 +545,7 @@ function filesContext(root, id, workspace) {
 // cuts a plugin's text at a quarter of the model's context window, from the end, so the first lines say what to do then.
 // id is the session's agent, team the ids of all agents that work in the project.
 // may is what mayBuild says of the session's model, workspace the agent's own folder.
-export function sessionContext(root, id = "", team = [], may = {}, workspace = "") {
+export function sessionContext(root, id = "", team = [], may = {}, workspace = "", windows = WINDOWS) {
   const read = (f) => (fs.existsSync(path.join(root, f)) ? fs.readFileSync(path.join(root, f), "utf8").replace(/\r\n/g, "\n").trim() : "");
   return [
     `# App Director project: ${root.replace(/\\/g, "/")}`,
@@ -487,6 +553,7 @@ export function sessionContext(root, id = "", team = [], may = {}, workspace = "
     may.no && `You can read and answer here, and not change files: ${may.no}. When a request needs a change, say so, and that \`node .openclaw/doctor.mjs --models\` tests the project's models.`,
     may.warning && `Warning: ${may.warning}`,
     "## Where files go", filesContext(root, id, workspace),
+    ...commandsContext(id, windows),
     ...roleContext(id, team),
     "## Skills", skillTriggers(root),
     "## AGENTS.md", read("AGENTS.md"),
