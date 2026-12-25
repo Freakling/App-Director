@@ -3,13 +3,15 @@
 //
 // Each trial is a real OpenClaw session (openclaw agent exec, with a state folder of its own) in a small app made for it in the
 // temp folder. APP_DIRECTOR_QUALIFY tells the plugin so: it then lets commands only read, or run that app's stand-in check,
-// and keeps files inside it. A scenario passes on two passes out of three, and a model passes on every scenario; the
-// test stops at the first scenario the model fails.
+// and keeps files inside it. It has no agent's settings, so the folders setup saved for the project's agents go first in its
+// PATH. A scenario passes on two passes out of three, and a model passes on every scenario; the test stops at the first
+// scenario the model fails.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ROOT, openclaw } from "./openclaw.mjs";
+import { expandHome } from "./plugin/core.js";
 
 const TASKS = `# Tasks
 
@@ -102,8 +104,10 @@ export function trial(name, model, opts = {}) {
   fs.writeFileSync(log, ""); fs.writeFileSync(ask, message);
   try {
     const seconds = opts.seconds ?? 600;
+    const key = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH"; // Path, on Windows
+    const search = [...(opts.folders ?? []).map(expandHome), process.env[key]].filter(Boolean).join(path.delimiter);
     const r = openclaw(["agent", "exec", "--cwd", app, "--model", model, "--message-file", ask, "--state-dir", state, "--timeout", String(seconds), "--json"],
-      { ...opts, cwd: app, timeout: (seconds + 60) * 1000, env: { APP_DIRECTOR_QUALIFY: app } });
+      { ...opts, cwd: app, timeout: (seconds + 60) * 1000, env: { APP_DIRECTOR_QUALIFY: app, [key]: search } });
     const at = r.out.search(/^\{/m);
     let answer = {};
     try { answer = JSON.parse(r.out.slice(at)); } catch { /* no answer */ }

@@ -126,9 +126,11 @@ if (opt["build-anyway"] && !allowed.includes(opt["build-anyway"])) {
   else warn(`${opt["build-anyway"]} may now build without passing the test`, "openclaw gateway restart makes it so");
 }
 const todo = [...new Set([...(opt.models ? used.filter((m) => !results[m]?.pass) : []), ...(opt.model ? [opt.model] : [])])];
+// The folders saved for the project's agents, the main ones' first.
+const saved = [...new Set(here.length ? [...mains, ...here].flatMap((id) => entries[id].tools?.exec?.pathPrepend ?? everyone) : everyone)];
 for (const model of todo) {
   console.log(`\n  testing ${model}: ${Object.keys(SCENARIOS).length} scenarios, two or three sessions each`);
-  const r = qualify(model, { program: opt.openclaw }, console.log);
+  const r = qualify(model, { program: opt.openclaw, folders: saved }, console.log);
   if (r.error) { fail(`${model}: the test couldn't run: ${r.error}`, "try the model in OpenClaw first: openclaw agent exec \"Say hello\" --model <provider/model>"); continue; }
   results[model] = { pass: r.pass, date: new Date().toISOString().slice(0, 10), ...(r.pass ? {} : { failed: r.failed, missed: r.missed }) };
   save("models.json", results);

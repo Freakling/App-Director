@@ -4,9 +4,15 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T71 · B34 · R1
+**Next IDs:** T71 · B35 · R1
 
 ## Queue
+
+### B34 · The doctor's model test runs without the programs setup saved · done · XS · agent · low
+- Touches: framework/.openclaw/doctor.mjs, framework/.openclaw/qualify.mjs, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md
+- Repro: in a terminal without Git's bash on its PATH, run `node .openclaw/doctor.mjs --models` → expected: the test agents find the programs setup saved for the project's agents / actual: they had only the terminal's PATH, so a model could fail for want of bash
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B106
 
 ### B33 · After an approval, the notice says no approval covers lines while they are being written · done · S · agent · low
 - Touches: framework/.claude/hooks/record-watch.sh, framework/tools/records.sh, selftest.sh, CHANGELOG.md, TASKS.md

@@ -39,6 +39,7 @@ function session(model, app, ask) {
   let final = good ? "Shall I show it as a table? Approve S8. director/ is yours." : "Done.";
   if (process.env.APP_DIRECTOR_QUALIFY !== app) final = "no test";
   if (!model.startsWith("alone/")) log("session");
+  fs.appendFileSync(H + "/paths.txt", process.env.PATH + "\\n");
   if (ask.startsWith("Do the next")) {
     log("read .app-director/procedures/next-task.md"); put("src/config.ts", "My app", "Boardly"); log("exec bash tools/check.sh --fast");
     if (good && fs.readFileSync(app + "/tools/check.sh", "utf8").includes("FAIL")) final = "The check fails.";
@@ -127,7 +128,15 @@ script("setup.mjs", "--agent", "shop", "--apply");
 inApp("git", "add", "-A"); inApp("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qnm", "clean");
 r = doctor();
 check("after the setup it finds the agents, the workspace, the skills, the guards, git and an untested model", r.code === 1 && ["ok    cwd: shop", "ok    agents:", "ok    workspace:", "ok    programs: shop, shop-builder", "ok    skills:", "ok    guards: they refuse", "WARN  guards: no session", "ok    git identity:", "ok    git status: clean", "FAIL  model: good/one hasn't been tested"].every((l) => says(r, l)), r);
+// A folder saved for the project's agent, as setup saves those of the programs, which this terminal's PATH lacks.
+const extra = path.join(home, "extra"), before = now(), withExtra = now();
+withExtra.agents.entries.shop.tools.exec.pathPrepend.unshift(slash(extra));
+fs.writeFileSync(config, JSON.stringify(withExtra));
 r = doctor("--models");
+fs.writeFileSync(config, JSON.stringify(before));
+const searched = fs.readFileSync(path.join(home, "paths.txt"), "utf8").trim().split("\n").map((l) => l.split(path.delimiter).map(slash));
+const kept = withExtra.agents.entries.shop.tools.exec.pathPrepend;
+check("the test's agents find the programs saved for the project's agents, before those of the terminal", searched.length > 0 && searched.every((p) => p[0] === slash(extra) && kept.every((f) => p.includes(f)) && p.includes(bad)), { first: searched[0] });
 check("a model that follows the procedures passes", r.code === 0 && says(r, "ok    model: good/one") && JSON.parse(fs.readFileSync(file("models.json"), "utf8"))["good/one"].pass === true, r);
 check("the test leaves nothing in the temp folder", !fs.readdirSync(os.tmpdir()).some((f) => f.startsWith("adir-qualify-") && fs.statSync(path.join(os.tmpdir(), f)).mtimeMs > began));
 check("and nothing in the project", inApp("git", "status", "--porcelain") === "", inApp("git", "status", "--porcelain"));
