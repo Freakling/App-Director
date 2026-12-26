@@ -16,6 +16,8 @@ Each entry lists what changed. **Upgrade steps** at the end of an entry cover bo
   - **Upgrade steps:** none.
 - **The model test also works when an OpenClaw agent runs it.** On Windows, OpenClaw can fail to clean up after a session that has answered, and reports that as an error. The test now judges the answer. If a test still can't run, the doctor says to run it in a terminal.
   - **Upgrade steps:** none.
+- **The project's skills are in OpenClaw's `/` menu.** Setup copies them to the workspace of the agent you talk to, where the menu looks for them, and the doctor says when a copy is missing or old. Other agents don't get them. Before, the agent knew the skills, but typing `/` didn't offer them.
+  - **Upgrade steps:** In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`.
 
 ## 1.19.1 (2026-12-26)
 

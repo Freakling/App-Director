@@ -4,9 +4,15 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T71 · B46 · R1
+**Next IDs:** T71 · B47 · R1
 
 ## Queue
+
+### B46 · The project's skills aren't in the menu OpenClaw opens at `/` · done · S · agent · med
+- Touches: framework/.openclaw/setup.mjs, framework/.openclaw/doctor.mjs, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md
+- Repro: after onboarding, open a chat with the project's agent in OpenClaw and type `/des` → expected: `/design` and the project's other skills are offered, for this agent only / actual: only OpenClaw's own are, because the menu lists the skills of the agent's workspace, and the project's are in `.agents/skills`
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B123
 
 ### B45 · The model test always fails when an OpenClaw agent starts it · done · S · agent · high
 - Touches: framework/.openclaw/qualify.mjs, framework/.openclaw/doctor.mjs, ONBOARDING.md, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md

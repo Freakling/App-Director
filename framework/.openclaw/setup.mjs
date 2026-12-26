@@ -78,7 +78,14 @@ App Director made this file. Keep it: OpenClaw makes files of its own when it is
   }
   console.log(`  ${slash(dir)}${kept.length ? ` (already there, and kept: ${kept.join(", ")})` : ""}`);
 }
-const makeWorkspaces = () => { console.log("The agents' workspaces, for their temporary files:"); [id, ...roles].forEach(makeWorkspace); };
+// The menu OpenClaw opens at "/" lists the skills in an agent's workspace, so the agent the human talks to gets copies of the project's.
+function copySkills() {
+  const from = path.join(ROOT, ".agents", "skills"), to = path.join(path.resolve(expandHome(workspace(id))), "skills");
+  const names = fs.existsSync(from) ? fs.readdirSync(from).filter((n) => fs.existsSync(path.join(from, n, "SKILL.md"))) : [];
+  for (const n of names) fs.cpSync(path.join(from, n), path.join(to, n), { recursive: true });
+  if (names.length) console.log(`  ${slash(to)}: copies of the project's ${names.length} skills, for the / menu`);
+}
+const makeWorkspaces = () => { console.log("The agents' workspaces, for their temporary files:"); [id, ...roles].forEach(makeWorkspace); copySkills(); };
 if (opt.workspaces) { makeWorkspaces(); process.exit(0); }
 
 // The folders an agent has already stay, and so do those of all agents when it has none of its own.

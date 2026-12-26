@@ -153,6 +153,19 @@ check("without it each keeps its model", now().agents.entries["shop-builder"].mo
 r = script("setup.mjs", "--agent", "shop", "--model", "one");
 check("a model's name without its provider is refused", r.code === 1 && r.out.includes("<provider>/<model>"), r);
 
+start({ agents: { entries: {} } });
+r = script("setup.mjs", "--agent", "menu", "--apply");
+const menu = (id) => path.join(home, `workspace-${id}`, "skills"), inProject = fs.readdirSync(path.join(app, ".agents", "skills")).sort().join();
+check("the agent the human talks to gets copies of the project's skills, for the / menu, and the others don't", r.code === 0 && inProject.includes("next-task") && fs.readdirSync(menu("menu")).sort().join() === inProject && !fs.existsSync(menu("menu-builder")), r);
+r = script("doctor.mjs");
+check("the doctor has nothing to say about them", !/WARN {2}skills:/.test(r.out), r);
+fs.appendFileSync(path.join(menu("menu"), "design", "SKILL.md"), "old"); fs.rmSync(path.join(menu("menu"), "prune"), { recursive: true });
+r = script("doctor.mjs");
+check("until a copy is old or gone", /^ {2}WARN {2}skills: 2 of them are missing or old in menu's \/ menu \(design, prune\)/m.test(r.out), r);
+r = script("setup.mjs", "--agent", "menu", "--workspaces");
+check("and the workspaces' command copies them again", r.code === 0 && !/WARN {2}skills:/.test(script("doctor.mjs").out), r);
+
+
 
 
 
