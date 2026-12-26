@@ -4,9 +4,15 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T71 · B39 · R1
+**Next IDs:** T71 · B40 · R1
 
 ## Queue
+
+### B39 · A few rare commands still get past the command guard · done · S · agent · low
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md, TASKS.md
+- Repro: give the guard `cd nowhere; rm -rf .` in the project's folder, `f() (rm notes.md); cd director; f`, or a force push as the text of an alias or piped into `xargs -0 bash -c` or `coproc bash` → expected: refused / actual: they pass; `gh api repos/a/b/merges` with a base and a head, and the GraphQL `mergeBranch` → expected: asked / actual: they pass
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B113
 
 ### B38 · The command guard refuses a plain push in a repository with many branches · done · S · agent · med
 - Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md, TASKS.md

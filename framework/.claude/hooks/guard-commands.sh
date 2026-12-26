@@ -1029,9 +1029,9 @@ cfg_segment() {
 # a function's body. gd is the folder a group started in, and ge the one a case leaves. wrap_read also keeps where the group's
 # output starts in wlast (go) and what it gets on its stdin (gi). A function's cd moves nothing until the function is called: fn_n and
 # fn_d hold the name and where its body goes. The branches of a case each start where the case did.
-grp_new() { gk=(); gd=(); ge=(); go=(); gi=(); fn_n=(); fn_d=(); gfn=""; }
+grp_new() { gk=(); gd=(); ge=(); go=(); gi=(); gq=(); fn_n=(); fn_d=(); gfn=""; }
 grp_top() { [[ ${#gk[@]} -gt 0 && ${gk[${#gk[@]}-1]} == "$1" ]]; }
-grp_open() { local n=${#gk[@]}; gk[n]="$1"; gd[n]="$gdir"; ge[n]="$gdir"; go[n]=${#wlast}; gi[n]="$win"; }
+grp_open() { local n=${#gk[@]}; gk[n]="$1"; gd[n]="$gdir"; ge[n]="$gdir"; go[n]=${#wlast}; gi[n]="$win"; gq[n]=${2:-0}; }
 # grp_close <kind>: closes the last group of that kind, and those in it. gat is where its output starts. 1 when none is open.
 grp_close() {
   local n=$((${#gk[@]} - 1)) k="" j
@@ -1039,6 +1039,7 @@ grp_close() {
     k="${gk[n]}"
     case "$1:$k" in
       "$1:$1" | '{:f '*) break ;;
+      '(:f '*) ((!${gq[n]})) || break ;;   # f() (...), whose body is a subshell (B113)
       '(:case' | '{:(' | '{:case') return 1 ;;   # a pattern's bracket, or text
     esac
   done
@@ -1047,11 +1048,11 @@ grp_close() {
   case $k in
     '(') gdir="${gd[n]}" ;;
     'f '*)
-      if [[ $gdir != "${gd[n]}" ]]; then fn_n+=("${k#f }"); fn_d+=("${gdir#"${gd[n]}"/}"); fi
+      if [[ $gdir != "${gd[n]}" ]] && ((!${gq[n]})); then fn_n+=("${k#f }"); fn_d+=("${gdir#"${gd[n]}"/}"); fi
       gdir="${gd[n]}" ;;
     case) grp_alt; gdir="${ge[n]}"; ! grp_kept "${gd[n]}" || gdir="${gd[n]}" ;;
   esac
-  for ((j = ${#gk[@]} - 1; j >= n; j--)); do unset "gk[j]" "gd[j]" "ge[j]" "go[j]" "gi[j]"; done
+  for ((j = ${#gk[@]} - 1; j >= n; j--)); do unset "gk[j]" "gd[j]" "ge[j]" "go[j]" "gi[j]" "gq[j]"; done
   return 0
 }
 # grp_alt: a branch of the case on top ends. The case leaves the folder a branch went to, one of the human's before another.
@@ -1089,7 +1090,7 @@ grp_seg() {
     t="${gs#"${gs%%[![:space:]]*}"}"; r=""
     case $t in
       '') return 0 ;;
-      '('*) gfn=""; grp_open '('; r="${t#?}" ;;
+      '('*) if [[ -n $gfn ]]; then grp_open "f $gfn" 1; else grp_open '('; fi; gfn=""; r="${t#?}" ;;
       '{' | '{'[[:space:]]*) if [[ -n $gfn ]]; then grp_open "f $gfn"; else grp_open '{'; fi; gfn=""; r="${t#?}" ;;
       '}' | '}'[[:space:]\)]*) grp_close '{'; r="${t#?}" ;;
       (esac | esac[[:space:]\)]*) grp_close case; r="${t#esac}" ;;
@@ -1127,7 +1128,7 @@ ps_cds() {
 # shell behind a prefix (nice -n 5 bash -c) is found too. A command whose quoting it can't close is blocked, and so is
 # PowerShell's -EncodedCommand, whose text is hidden from every rule.
 WRAP_MAX=4
-wrap_gate='(^|[^[:alnum:]_-])((ba|z|da|k)?sh|eval|powershell|pwsh|cmd)(\.exe)?([[:space:];&|()<>]|$)|(^|[^[:alnum:]_-])(source|\.)[[:space:]]+(/dev/|<\()'
+wrap_gate='(^|[^[:alnum:]_-])((ba|z|da|k)?sh|eval|powershell|pwsh|cmd)(\.exe)?([[:space:];&|()<>]|$)|(^|[^[:alnum:]_-])(source|\.)[[:space:]]+(/dev/|<\()|(^|[^[:alnum:]_-])alias[[:space:]]+[^[:space:]=]+='
 # B107: a script that runs a shell which reads the stdin the script was given (bash -c 'bash', sh -c 'cat | sh'): a shell at a
 # command's place with flags alone, or with -s, or anything that reads /dev/stdin.
 wreads_re="(^|[;&|({\`$nl])[[:space:]]*((env|sudo|nohup|nice|command|exec|then|do|else|timeout[[:space:]]+[^[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|((ba|z|da|k)?sh)[[:space:]]+-[a-zA-Z]*c)[[:space:]]+)*([^[:space:];&|]*/)?((ba|z|da|k)?sh|pwsh|powershell|cmd)(\\.exe)?"
@@ -1720,6 +1721,10 @@ wrap_cmd() {
   local m j n=${#wcmd[@]} w base p sc pr iw sin son wd="$wdir" self
   pre_end ${wcmd[@]+"${wcmd[@]}"}; m=$cw
   case ${wcmd[m]:-} in *grep | rg) win="" ;; esac   # a search for a shell's name runs none
+  if [[ ${wcmd[m]:-} == alias ]]; then   # B113: an alias's text is read as a script, whether it's called or not
+    for ((m++; m < n; m++)); do [[ ${wcmd[m]} != *=* ]] || { wtc=0; wps=0; wpx=1; wrap_push "${wcmd[m]#*=}"; }; done
+    return 0
+  fi
   case ${wcmd[m]:-} in cd|pushd|Set-Location|sl|chdir) cd_to "$wdir" "${wcmd[@]:m+1}"; wdir="$ask_to"; return 0 ;; esac
   if [[ -n $edir ]]; then ask_cd "$edir" "$wdir"; wdir="$ask_to"; fi
   ((wvps)) && psb_record
@@ -1753,7 +1758,7 @@ wrap_cmd() {
           -- | -) ((j + 1 < n && !son)) && { wrap_file "${wcmd[j + 1]}" || sin=0; }; break ;;
           --rcfile | --init-file) ((j++)) ;;
           --*) ;;
-          [-+]*c*) sin=0; [[ ${wcmd[j]} == *o ]] && ((j++)); ((j + 1 < n)) && { wrap_push "${wcmd[j + 1]}"; wreads "${wcmd[j + 1]}" && sin=1; }; break ;;
+          [-+]*c*) sin=0; [[ ${wcmd[j]} == *o ]] && ((j++)); ((j + 1 < n)) || [[ " ${wcmd[*]:0:m} " != *[\ /]xargs\ * ]] || sin=1; ((j + 1 < n)) && { wrap_push "${wcmd[j + 1]}"; wreads "${wcmd[j + 1]}" && sin=1; }; break ;;
           [-+]*o) [[ ${wcmd[j]} == -*s* ]] && son=1; ((j++)) ;;   # -o takes the next word, in a cluster too (-euo pipefail)
           -*s*) son=1 ;;
           [-+]*) ;;
@@ -2144,7 +2149,7 @@ ask_current() { # ask_current <folder>: asks when a push of the current branch g
 }
 # pre_re: a word that can stand in front of the command a segment runs: NAME=value, a shell keyword, a wrapper, and the options
 # and numbers a wrapper takes, a signal's name (timeout -s KILL) and stdbuf's L among them. One list for every rule that looks for that command.
-pre_re='^([A-Za-z_][A-Za-z0-9_]*=.*|env|time|nohup|exec|command|builtin|sudo|doas|timeout|xargs|nice|ionice|setsid|stdbuf|if|then|else|elif|do|while|until|!|-.*|[0-9]+(\.[0-9]+)?[smhd]?|(SIG)?(HUP|INT|QUIT|KILL|TERM|USR[12])|L)$'
+pre_re='^([A-Za-z_][A-Za-z0-9_]*=.*|env|coproc|time|nohup|exec|command|builtin|sudo|doas|timeout|xargs|nice|ionice|setsid|stdbuf|if|then|else|elif|do|while|until|!|-.*|[0-9]+(\.[0-9]+)?[smhd]?|(SIG)?(HUP|INT|QUIT|KILL|TERM|USR[12])|L)$'
 # pre_end <words>: sets cw to the place of the command's name among the words, and edir to the folder env -C runs it in.
 pre_end() {
   local isenv=0 wr=""
@@ -2248,6 +2253,7 @@ ask_segment() {
             *releases*) first="change a GitHub release" ;;
             *git/tags*|*git/refs*) first="change a branch or a tag on GitHub" ;;
             *pulls/*/merge|*pulls/*/merge[/?]*) merge=1 ;;
+            *repos/*/merges|*repos/*/merges[/?]*|/merges|/merges[/?]*) first="merge a branch on GitHub" ;;   # B113; {owner}/{repo} is split at its braces
             graphql|/graphql|*://*/graphql) graph=1 ;;
             '$'*|*$'\x1a'*) pos=1 ;;   # a path the guard can't read
           esac
@@ -2257,6 +2263,7 @@ ask_segment() {
         if ((graph)); then
           # the query is quoted text, so it's read in the whole command; one from a file or a variable can't be read
           [[ $raw =~ mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest ]] && ask "merge a pull request"
+          [[ $raw =~ mergeBranch ]] && ask "merge a branch on GitHub"
           [[ $real =~ query=[\"\']?(@|\$[\(\{A-Za-z_]) || $real =~ (^|[[:space:]])--input([[:space:]=]) ]] && ask "run a GraphQL query the guard can't read, which may merge a pull request"
         fi ;;
     esac
@@ -2391,6 +2398,11 @@ dir_roots() {
 }
 # dir_hit <path> [deep]: whether the path is director/ or in it, a glob that matches it included. With deep (a command that takes a
 # folder with all it holds), the project's folder and those above it count too.
+# B113: after a failed cd that a ; or a line break follows (not &&), the next command runs in the folder the shell stayed in, so a
+# delete of . or * there takes the project's folder. A command that makes a folder first may have made the one it goes to.
+lost_all_re='^(\.\.?/)*(\.\.?|\*)?/?$'
+lost_cd_re='(^|[^[:alnum:]_-])(cd|pushd|chdir|[Ss]et-[Ll]ocation|sl)[[:space:]]+[^;&|]*(;|\\n)'
+lost_make_re='(mkdir|md|[Nn]ew-[Ii]tem|clone|worktree|unzip|tar)[[:space:]]'
 dir_hit() {
   local p="${1//\\//}"
   [[ -n $p && $p != -* && $p != *'$'* && $p != '~'* ]] || return 1
@@ -2399,6 +2411,7 @@ dir_hit() {
     /*|[A-Za-z]:*) ;;
     *) folder_of
        [[ $AD == "$ask_dir" || ! $p =~ (^|/)director(/|$) ]] || return 0   # after a failed cd the name counts too
+       if [[ -z $AD && -n ${2:-} && $ask_dir == *"$cd_lost" && $p =~ $lost_all_re && $raw =~ $lost_cd_re && ! $raw =~ $lost_make_re ]]; then AD="${ask_dir%"$cd_lost"}"; fi   # B113
        if [[ -z $AD ]]; then [[ $p =~ (^|/)director(/|$) ]]; return; fi
        case $AD in /*|[A-Za-z]:*) p="$AD/$p" ;; *) p="$PWD/$AD/$p" ;; esac ;;
   esac

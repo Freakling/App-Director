@@ -10,6 +10,8 @@ Each entry lists what changed. **Upgrade steps** at the end of an entry cover bo
   - **Upgrade steps:** none.
 - **The command guard is fast in a repository with many branches.** With 2000 branches, a push that names several of them took 6 to 8 seconds and was then refused as too long to read. It takes under half a second now, and a push to main or of a tag still asks you.
   - **Upgrade steps:** none.
+- **The command guard asks before every merge on GitHub and closes a few rare gaps.** A merge of one branch into another through `gh api` now asks you, as a pull request's does. It also reads the text of an alias, a script given to a shell by `xargs` or `coproc`, a function written with round brackets, and a delete of everything after a failed change of folder.
+  - **Upgrade steps:** none.
 
 ## 1.19.0 (2026-12-25)
 
