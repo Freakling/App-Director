@@ -12,6 +12,8 @@ Each entry lists what changed. **Upgrade steps** at the end of an entry cover bo
   - **Upgrade steps:** none.
 - **You choose the agents' model during the OpenClaw setup.** Onboarding asks which model the project's four agents use, and `node .openclaw/setup.mjs --model <provider/model>` sets it for all four. Without it, each agent keeps the model it has. Before, they stayed on OpenClaw's default model until you changed each one yourself.
   - **Upgrade steps:** none.
+- **Onboarding asks for git's name and email before the first commit.** When git has none, it asks you which to use and sets them for this project only. Before, the commit you had approved failed first.
+  - **Upgrade steps:** none.
 
 ## 1.19.1 (2026-12-26)
 

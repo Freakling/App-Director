@@ -193,7 +193,7 @@ If the flows aren't decided yet, leave the placeholders and add an agent item "F
 1. Run `bash tools/check.sh` and report the result.
 2. Search for `{{` with `git grep -n "{{" -- '*.md'`. Only postponed template flows may remain, and only if an item exists for them. `git ls-files -o -i --exclude-standard -- '*.adir-new' | grep '\.adir-new$'` must print nothing (the grep drops nested clones, which `ls-files` lists as directories).
 3. Walk through the checks in `.app-director/procedures/align.md`. List the mechanical fixes it finds, and write them after the human approves them; they go into the install commit.
-4. List every file created, changed or deleted (`git status`).
+4. List every file created, changed or deleted (`git status`). Then run `git config user.name` and `git config user.email`. If one prints nothing, ask the human which to use, say that both are saved in every commit, and set them for this project only once they answer (`git config user.name "<name>"`, without `--global`). Don't guess them.
 5. **Commit it all in one commit, after the human approves.**
    - Stage the files: `git add` only the files created or changed.
    - Mark scripts executable: `git add --chmod=+x -- tools/*.sh .githooks/pre-commit .githooks/pre-push .githooks/commit-msg`, plus `.claude/hooks/*.sh` (there with the Claude Code adapter only).

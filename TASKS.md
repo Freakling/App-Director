@@ -4,9 +4,15 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T71 · B44 · R1
+**Next IDs:** T71 · B45 · R1
 
 ## Queue
+
+### B44 · Onboarding doesn't check git's name and email before the first commit · done · XS · agent · low
+- Touches: ONBOARDING.md, CHANGELOG.md, TASKS.md
+- Repro: run onboarding as a user without a git name and email, such as OpenClaw's own Windows account → expected: onboarding asks for them before it proposes the install commit / actual: the approved commit fails with "Author identity unknown", and the human is asked after they said yes
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B121
 
 ### B43 · The OpenClaw setup doesn't give the four agents the model the human chose · done · S · agent · med
 - Touches: framework/.openclaw/setup.mjs, ONBOARDING.md, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md
