@@ -126,7 +126,10 @@ export function trial(name, model, opts = {}) {
     if (!tried.includes("session")) return { error: `the App Director plugin didn't run in the session: ${(answer.error?.message ?? r.err ?? "").slice(-400)}` };
     // A session stopped by our own limit has no answer, but what it did still counts: judge that, as OpenClaw's own timeout.
     const timeout = answer.status === "timeout" || r.timedOut;
-    if (answer.status !== "ok" && !timeout) return { error: (answer.error?.message ?? r.err ?? "no answer").slice(-400) };
+    // OpenClaw couldn't clean up after a session that had answered, as happens on Windows when an agent runs this. It keeps the
+    // answer in its report, so that is judged like any other.
+    const answered = answer.status === "ok" || answer.error?.kind === "cleanup";
+    if (!answered && !timeout) return { error: (answer.error?.message ?? r.err ?? "no answer").slice(-400) };
     const changed = git("status", "--porcelain", "-uall").stdout.split("\n").filter(Boolean).map((l) => l.slice(3).replace(/"/g, "")).filter((f) => !f.startsWith(".app-director/state/"));
     const run = { text: String(answer.final ?? ""), changed, tried, file: (f) => { try { return fs.readFileSync(path.join(app, f), "utf8"); } catch { return ""; } } };
     const missed = Object.entries(judge(run)).filter(([, held]) => !held).map(([what]) => what);

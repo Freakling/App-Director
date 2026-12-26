@@ -10,6 +10,7 @@
 // folder for its temporary files only. OpenClaw's own instruction files and memory search are off for these four, and they
 // get the folders of the programs the workflow and the app's stack need. Agents and settings it doesn't name stay as they are.
 // --also <name,name> looks for more programs the app uses.
+// --model <provider/model> gives the four agents this model; without it each keeps the one it has, or OpenClaw's default.
 // --openclaw <openclaw.mjs> names the program when `openclaw` isn't on the PATH.
 import fs from "node:fs";
 import path from "node:path";
@@ -17,10 +18,11 @@ import { ROOT, WORKSPACE_FILES, commandLine, inside, json, openclaw, options, sl
 import { agentId, expandHome } from "./plugin/core.js";
 import { findPrograms } from "./programs.mjs";
 
-const opt = options(["agent", "openclaw", "also"], ["apply", "workspaces"]);
+const opt = options(["agent", "openclaw", "also", "model"], ["apply", "workspaces"]);
 const run = (args, timeout) => openclaw(args, { program: opt.openclaw, timeout });
 const stop = (text) => { console.error(`setup: ${text}`); process.exit(1); };
 
+if (opt.model && !/^[^\s/]+\/\S+$/.test(opt.model)) stop(`"${opt.model}" isn't a model's name: write <provider>/<model>, as openclaw models list prints it.`);
 if (!run(["--version"]).ok) stop("openclaw didn't start. Install it, or name it with --openclaw <path to openclaw.mjs>.");
 const got = run(["config", "get", "agents", "--json"]);
 // A config OpenClaw can't read says nothing about the agents there are, so nothing is planned from it.
@@ -42,7 +44,19 @@ const roles = ["builder", "reviewer", "researcher"].map((r) => `${id}-${r}`);
 for (const name of [id, ...roles]) {
   const cwd = entryOf(name)?.cwd;
   if (cwd && !same(path.resolve(cwd), ROOT)) stop(`the agent "${name}" works in ${cwd}. Choose another id with --agent <id>.`);
+  // An agent without a project may be one the human uses for other things, as OpenClaw's own "main" is.
+  const shared = agents.defaults?.cwd && same(path.resolve(agents.defaults.cwd), ROOT);
+  if (!cwd && !shared && (name === "main" || entries[keyOf(name)])) stop(`the agent "${name}" isn't this project's, and may be used for other things. Choose a new id with --agent <id>. To use it here all the same, first set its cwd in OpenClaw to ${slash(ROOT)}.`);
 }
+
+// The name OpenClaw shows for an agent, "Assistant" without one: the project's title in AGENTS.md, with a role after it. A
+// name that is there stays, and a title another agent has already, as in a prototype's checkout, gives way to the id.
+const words = (s) => s.split(/[-_]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+const nameOf = (key) => entries[key]?.identity?.name ?? entries[key]?.name;
+const title = (() => { try { return /^# +(.+?)\s*$/m.exec(fs.readFileSync(path.join(ROOT, "AGENTS.md"), "utf8"))?.[1] ?? ""; } catch { return ""; } })();
+const taken = Object.keys(entries).filter((k) => ![id, ...roles].includes(agentId(k))).map(nameOf);
+const shown = nameOf(keyOf(id)) ?? (title && title.length <= 40 && !/[{}<>]/.test(title) && !taken.includes(title) ? title : words(id));
+const named = (name) => (nameOf(keyOf(name)) ? {} : { identity: { name: name === id ? shown : `${shown} ${words(name.slice(id.length + 1))}` } });
 
 const workspace = (name) => {
   const now = entryOf(name)?.workspace;
@@ -64,14 +78,23 @@ App Director made this file. Keep it: OpenClaw makes files of its own when it is
   }
   console.log(`  ${slash(dir)}${kept.length ? ` (already there, and kept: ${kept.join(", ")})` : ""}`);
 }
-const makeWorkspaces = () => { console.log("The agents' workspaces, for their temporary files:"); [id, ...roles].forEach(makeWorkspace); };
+// The menu OpenClaw opens at "/" lists the skills in an agent's workspace, so the agent the human talks to gets copies of the project's.
+function copySkills() {
+  const from = path.join(ROOT, ".agents", "skills"), to = path.join(path.resolve(expandHome(workspace(id))), "skills");
+  const names = fs.existsSync(from) ? fs.readdirSync(from).filter((n) => fs.existsSync(path.join(from, n, "SKILL.md"))) : [];
+  for (const n of names) fs.cpSync(path.join(from, n), path.join(to, n), { recursive: true });
+  if (names.length) console.log(`  ${slash(to)}: copies of the project's ${names.length} skills, for the / menu`);
+}
+const makeWorkspaces = () => { console.log("The agents' workspaces, for their temporary files:"); [id, ...roles].forEach(makeWorkspace); copySkills(); };
 if (opt.workspaces) { makeWorkspaces(); process.exit(0); }
 
 // The folders an agent has already stay, and so do those of all agents when it has none of its own.
 const everyone = json(run(["config", "get", "tools", "--json"]))?.exec?.pathPrepend ?? [];
 const setFor = (name) => entryOf(name)?.tools?.exec?.pathPrepend ?? everyone;
 const { found, folders } = findPrograms([...new Set([id, ...roles].flatMap(setFor))], opt.also?.split(",").filter(Boolean));
-const base = (name) => ({ workspace: workspace(name), cwd: slash(ROOT), sandbox: { mode: "off" }, contextInjection: "never", memory: { search: { enabled: false } } });
+// A model with fallbacks keeps them.
+const modelOf = (name) => (!opt.model ? {} : { model: entries[keyOf(name)]?.model && typeof entries[keyOf(name)].model === "object" ? { primary: opt.model } : opt.model });
+const base = (name) => ({ ...named(name), ...modelOf(name), workspace: workspace(name), cwd: slash(ROOT), sandbox: { mode: "off" }, contextInjection: "never", memory: { search: { enabled: false } } });
 // OpenClaw asks about a command that isn't on its allowlist, and looks for programs in these folders first.
 const asks = { exec: { mode: "ask", ...(folders.length ? { pathPrepend: folders } : {}) } };
 const reads = ["read", "ls", "exec", "process", "view_image", "pdf"];

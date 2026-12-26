@@ -64,6 +64,8 @@ for (const id of here) {
   if (fs.existsSync(first)) fail(`workspace: OpenClaw's first-run task is left in ${slash(first)}, and ${id} is told to follow it`, "delete that file");
   if (gone.length && !inside(dir)) fail(`workspace: ${gone.join(", ")} missing in ${slash(dir)}, so OpenClaw would make its own files there`, SETUP);
 }
+const nameless = here.filter((id) => !(entries[id].identity?.name ?? entries[id].name));
+if (nameless.length) warn(`names: OpenClaw shows ${nameless.join(", ")} as "Assistant"`, SETUP);
 // Each program as an agent finds it: in the folders saved for it, then in the system's, not in this terminal's PATH.
 const everyone = json(run(["config", "get", "tools", "--json"]))?.exec?.pathPrepend ?? [];
 const sets = new Map(); // the folders → the agents that have them
@@ -80,6 +82,12 @@ if (OWN.length) fail(`files OpenClaw keeps for an agent are in the project: ${OW
 const skills = path.join(ROOT, ".agents", "skills");
 const names = fs.existsSync(skills) ? fs.readdirSync(skills).filter((n) => fs.existsSync(path.join(skills, n, "SKILL.md"))) : [];
 if (names.length) ok(`skills: ${names.length} in .agents/skills`); else fail("no skills in .agents/skills", "run App Director's install.sh with --tools openclaw, or claude,openclaw");
+// OpenClaw's menu at "/" shows the copies setup made in the workspace of the agent the human talks to.
+const sameSkill = (dir, n) => { try { return fs.readFileSync(path.join(dir, n, "SKILL.md")).equals(fs.readFileSync(path.join(skills, n, "SKILL.md"))); } catch { return false; } };
+for (const id of mains) {
+  const dir = path.join(path.resolve(expandHome(entries[id].workspace ?? agents.defaults?.workspace ?? path.join(stateDir(), `workspace-${id}`))), "skills"), lacks = names.filter((n) => !sameSkill(dir, n));
+  if (lacks.length) warn(`skills: ${lacks.length} of them are missing or old in ${id}'s / menu (${lacks.slice(0, 3).join(", ")}${lacks.length > 3 ? ", ..." : ""})`, "node .openclaw/setup.mjs --workspaces copies them again");
+}
 
 // The plugin and its guards
 const files = (dir, rel = "") => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name), `${rel}${e.name}/`) : [`${rel}${e.name}`])) : []);
@@ -131,7 +139,7 @@ const saved = [...new Set(here.length ? [...mains, ...here].flatMap((id) => entr
 for (const model of todo) {
   console.log(`\n  testing ${model}: ${Object.keys(SCENARIOS).length} scenarios, two or three sessions each`);
   const r = qualify(model, { program: opt.openclaw, folders: saved }, console.log);
-  if (r.error) { fail(`${model}: the test couldn't run: ${r.error}`, "try the model in OpenClaw first: openclaw agent exec \"Say hello\" --model <provider/model>"); continue; }
+  if (r.error) { fail(`${model}: the test couldn't run: ${r.error}`, "if an OpenClaw agent ran this, run it yourself in a terminal. Otherwise try the model in OpenClaw first: openclaw agent exec \"Say hello\" --model <provider/model>"); continue; }
   results[model] = { pass: r.pass, date: new Date().toISOString().slice(0, 10), ...(r.pass ? {} : { failed: r.failed, missed: r.missed }) };
   save("models.json", results);
 }
@@ -140,8 +148,11 @@ if (todo.length) console.log("");
 // summarises the conversation well before the window is full.
 const windows = json(run(["models", "list", "--json"]))?.models ?? [];
 for (const model of new Set([...used, ...todo])) {
-  const r = results[model], size = windows.find((m) => m.key === model)?.contextWindow;
-  if (size && size < 60000) fail(`context: ${model} has a window of ${size} tokens; a session that builds an item fills it and never gets done`, "give it 64K or more, in the model's server and in OpenClaw's contextWindow for it, or use another model");
+  const r = results[model], w = windows.find((m) => m.key === model) ?? {};
+  // OpenClaw stops at contextTokens where it is the lower of the two.
+  const lower = w.contextTokens > 0 && w.contextTokens < w.contextWindow, size = lower ? w.contextTokens : w.contextWindow;
+  if (size && size < 60000) fail(`context: ${model} has a window of ${size} tokens; a session that builds an item fills it and never gets done`, "give it 64K or more, in the model's server and in OpenClaw's contextWindow and contextTokens for it, or use another model");
+  else if (lower) warn(`context: OpenClaw stops ${model} at ${size} tokens (contextTokens), and its window is ${w.contextWindow}`, "set OpenClaw's contextTokens for it to the same number as contextWindow");
   if (r?.pass) { ok(`model: ${model} follows the procedures (tested ${r.date})`); continue; }
   const why = r ? `failed "${r.failed}" on ${r.date}: ${r.missed.join(", ")}` : "hasn't been tested";
   if (allowed.includes(model)) warn(`model: ${model} ${why}; it builds anyway, because you set buildAnyway`, "expect it to miss steps of the procedures, and review what it does closely");

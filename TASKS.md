@@ -4,9 +4,51 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T71 · B40 · R1
+**Next IDs:** T71 · B47 · R1
 
 ## Queue
+
+### B46 · The project's skills aren't in the menu OpenClaw opens at `/` · done · S · agent · med
+- Touches: framework/.openclaw/setup.mjs, framework/.openclaw/doctor.mjs, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md
+- Repro: after onboarding, open a chat with the project's agent in OpenClaw and type `/des` → expected: `/design` and the project's other skills are offered, for this agent only / actual: only OpenClaw's own are, because the menu lists the skills of the agent's workspace, and the project's are in `.agents/skills`
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B123
+
+### B45 · The model test always fails when an OpenClaw agent starts it · done · S · agent · high
+- Touches: framework/.openclaw/qualify.mjs, framework/.openclaw/doctor.mjs, ONBOARDING.md, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md
+- Repro: on Windows, let an OpenClaw agent run `node .openclaw/doctor.mjs --models` → expected: each session that answered is judged, also when OpenClaw can't clean up after it, and when none can be judged the doctor says to run the test in a terminal / actual: "the test couldn't run: Agent exec cleanup failed: Agent runtime cleanup did not settle", though the model had answered
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B122
+
+### B44 · Onboarding doesn't check git's name and email before the first commit · done · XS · agent · low
+- Touches: ONBOARDING.md, CHANGELOG.md, TASKS.md
+- Repro: run onboarding as a user without a git name and email, such as OpenClaw's own Windows account → expected: onboarding asks for them before it proposes the install commit / actual: the approved commit fails with "Author identity unknown", and the human is asked after they said yes
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B121
+
+### B43 · The OpenClaw setup doesn't give the four agents the model the human chose · done · S · agent · med
+- Touches: framework/.openclaw/setup.mjs, ONBOARDING.md, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md
+- Repro: follow onboarding's OpenClaw section and choose a model that isn't OpenClaw's default → expected: setup sets it on the four agents / actual: only the Model sizing block in AGENTS.md is written, and the agents keep OpenClaw's default model
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B120
+
+### B42 · Onboarding turns the human's general OpenClaw agent into the project's agent · done · XS · agent · med
+- Touches: framework/.openclaw/setup.mjs, ONBOARDING.md, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md
+- Repro: run onboarding from OpenClaw's `main` agent, which the human also uses for other things → expected: it proposes a new id, such as the project's name, and no other agent changes / actual: it proposes `main`, and setup would tie that agent to the project's folder and turn off its memory search
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B119
+
+### B41 · The four OpenClaw agents have no display name, so OpenClaw shows them all as "Assistant" · done · S · agent · med
+- Touches: framework/.openclaw/setup.mjs, framework/.openclaw/doctor.mjs, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md
+- Repro: run `node .openclaw/setup.mjs --agent shop --apply` and open OpenClaw's agent menu → expected: the first has the project's name and the other three also their role, such as "Shop Builder", and a name the human gave stays / actual: four agents called "Assistant", because setup sets no `identity.name`
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B118
+
+### B40 · The OpenClaw doctor doesn't see a `contextTokens` limit below the model's context window · done · S · agent · med
+- Touches: framework/.openclaw/doctor.mjs, ONBOARDING.md, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md
+- Repro: in OpenClaw, give a model `contextWindow` 102400 and `contextTokens` 49152, and run the doctor → expected: it says that OpenClaw stops at the lower number / actual: it compares only `contextWindow`, and the conversation is summarised far too early
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B117
 
 ### B39 · A few rare commands still get past the command guard · done · S · agent · low
 - Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md, TASKS.md

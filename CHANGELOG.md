@@ -2,6 +2,23 @@
 
 Each entry lists what changed. **Upgrade steps** at the end of an entry cover both framework fixes and app-owned file updates (AGENTS.md, TASKS.md, product/brief.md), so every project reaches the same capability level after upgrading. Onboarding carries them out; the fast upgrade mode runs only these steps, and the full mode also re-checks everything as if newly installed.
 
+## 1.20.0 (2026-12-26)
+
+- **The doctor sees when OpenClaw uses less of a model than it has.** OpenClaw has two settings for the size of a model's context, `contextWindow` and `contextTokens`, and stops at the lower one. The doctor now names both numbers when they differ, and fails when the lower one is too small for the work.
+  - **Upgrade steps:** none. Run `node .openclaw/doctor.mjs` in a project that uses OpenClaw, to see whether this applies to you.
+- **The project's agents have names in OpenClaw.** The agent you talk to has your project's name, and the other three have their role after it, such as "Board Builder". A name you gave an agent yourself stays. Before, OpenClaw showed all four as "Assistant".
+  - **Upgrade steps:** In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`.
+- **Onboarding gives your project an agent of its own in OpenClaw.** It proposes a new one with your project's name, and setup refuses an agent that has no project yet, since you may use it for other things. Before, it could turn your general agent into the project's.
+  - **Upgrade steps:** none.
+- **You choose the agents' model during the OpenClaw setup.** Onboarding asks which model the project's four agents use, and `node .openclaw/setup.mjs --model <provider/model>` sets it for all four. Without it, each agent keeps the model it has. Before, they stayed on OpenClaw's default model until you changed each one yourself.
+  - **Upgrade steps:** none.
+- **Onboarding asks for git's name and email before the first commit.** When git has none, it asks you which to use and sets them for this project only. Before, the commit you had approved failed first.
+  - **Upgrade steps:** none.
+- **The model test also works when an OpenClaw agent runs it.** On Windows, OpenClaw can fail to clean up after a session that has answered, and reports that as an error. The test now judges the answer. If a test still can't run, the doctor says to run it in a terminal.
+  - **Upgrade steps:** none.
+- **The project's skills are in OpenClaw's `/` menu.** Setup copies them to the workspace of the agent you talk to, where the menu looks for them, and the doctor says when a copy is missing or old. Other agents don't get them. Before, the agent knew the skills, but typing `/` didn't offer them.
+  - **Upgrade steps:** In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`.
+
 ## 1.19.1 (2026-12-26)
 
 - **OpenClaw's model test no longer stops when a session hangs.** The session counts as one missed try, and the test goes on. A temporary folder that a program still uses is named, so that you can delete it later. Before, the test ended with an error and no result.
