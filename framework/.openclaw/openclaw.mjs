@@ -42,7 +42,8 @@ export function openclaw(args, { program, timeout = 90000, cwd = ROOT, env = {} 
     if (odd) return { ok: false, out: "", err: `an argument cmd.exe would change: ${odd}` };
     r = spawnSync(["openclaw", ...args].map(quote).join(" "), { ...opts, shell: true });
   } else r = spawnSync("openclaw", args, opts);
-  return { ok: r.status === 0, code: r.status, out: r.stdout ?? "", err: `${r.stderr ?? ""}${r.error ? ` ${r.error.message}` : ""}`.trim() };
+  // timedOut: our own limit stopped it (spawnSync's timeout), so it never wrote its answer.
+  return { ok: r.status === 0, code: r.status, out: r.stdout ?? "", err: `${r.stderr ?? ""}${r.error ? ` ${r.error.message}` : ""}`.trim(), timedOut: r.error?.code === "ETIMEDOUT" };
 }
 
 // The JSON openclaw printed, or null. A warning line may come before it.

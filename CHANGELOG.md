@@ -2,6 +2,17 @@
 
 Each entry lists what changed. **Upgrade steps** at the end of an entry cover both framework fixes and app-owned file updates (AGENTS.md, TASKS.md, product/brief.md), so every project reaches the same capability level after upgrading. Onboarding carries them out; the fast upgrade mode runs only these steps, and the full mode also re-checks everything as if newly installed.
 
+## 1.19.1 (2026-12-26)
+
+- **OpenClaw's model test no longer stops when a session hangs.** The session counts as one missed try, and the test goes on. A temporary folder that a program still uses is named, so that you can delete it later. Before, the test ended with an error and no result.
+  - **Upgrade steps:** none.
+- **Onboarding says who runs OpenClaw's setup command.** An agent that the plugin already guards can't change OpenClaw's own settings, so it gives you the command to run. Before, the step told that agent to run it, and it was refused.
+  - **Upgrade steps:** none.
+- **The command guard is fast in a repository with many branches.** With 2000 branches, a push that names several of them took 6 to 8 seconds and was then refused as too long to read. It takes under half a second now, and a push to main or of a tag still asks you.
+  - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
+- **The command guard asks before every merge on GitHub and closes a few rare gaps.** A merge of one branch into another through `gh api` now asks you, as a pull request's does. It also reads the text of an alias, a script given to a shell by `xargs` or `coproc`, a function written with round brackets, and a delete of everything after a failed change of folder.
+  - **Upgrade steps:** none for Claude Code. In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`, since the plugin holds copies of these files.
+
 ## 1.19.0 (2026-12-25)
 
 - **In OpenClaw on Windows, a script started by its path is refused.** Windows doesn't run a `.sh` file that way: it prints nothing and ends cleanly, which a model can take for a passed check. The agent is now told to type `bash tools/check.sh` instead.

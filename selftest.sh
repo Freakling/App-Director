@@ -5971,8 +5971,27 @@ for c in 'gh pr view 5' 'gh pr checks 5' 'gh pr list --search merge' 'gh pr crea
 wait
 # B102: a push that names many branches asks git once for what it needs, over every reading of the command: a push of eight branches
 # in three readings starts git no more often than a push of one.
+# B113: a merge of a branch through gh api asks too; reading the merges of a repository's pull requests doesn't.
+for c in 'gh api -X POST repos/a/b/merges -f base=main -f head=topic' 'gh api repos/a/b/merges -f base=main -f head=topic' 'gh api --method POST /repos/{owner}/{repo}/merges --input body.json' \
+  "gh api graphql -f query='mutation { mergeBranch(input: {repositoryId: \"x\", base: \"main\", head: \"topic\"}) { clientMutationId } }'"; do asks_case ask "$dir" "$c"; done
+for c in 'gh api repos/a/b/pulls' 'gh api repos/a/b/branches/main' 'gh api repos/a/merges/pulls'; do asks_case pass "$dir" "$c"; done
+wait
+# B113: a delete after a cd that fails, a function whose body is a subshell, a script xargs or coproc gives a shell, and an alias's text.
+for c in 'cd nowhere; rm -rf .' 'cd nowhere; rm -rf ./*' 'f() (rm notes.md); cd director; f' "echo 'git push --force' | xargs -0 bash -c" "alias p='git push --force'; p" \
+  "echo 'git push --force' | coproc bash" 'coproc rm director/notes.md'; do asks_case 'exit 2' "$dir" "$c"; done
+for c in 'mkdir -p build; cd build; rm -rf *' 'cd build && rm -rf *' 'cd src; rm -rf old' 'cd nowhere; rm -rf old' 'f() (ls); cd director; f' 'f() (cd director; ls); f; rm src/a' 'ls | xargs -0 echo' \
+  "echo 'git status' | xargs -0 bash -c" "alias ll='ls -l'; ll" 'alias' 'coproc bash tools/check.sh'; do asks_case pass "$dir" "$c"; done
+wait
 asks_case ask "$dir" 'git push origin topic a b c d v1'
 asks_case ask "$dir" 'git push origin topic a b c d main'
+# B116: in a repository with many branches too, and in time.
+git clone -q "$dir" "$dir-many" >/dev/null 2>&1
+c="$(git -C "$dir-many" rev-parse HEAD)"
+for ((many = 0; many < 2000; many++)); do printf 'create refs/heads/x%s %s\n' "$many" "$c"; done | git -C "$dir-many" update-ref --stdin
+git -C "$dir-many" pack-refs --all
+asks_case pass "$dir-many" 'git push origin topic a b c d'
+asks_case ask "$dir-many" 'git push origin topic a b c d v1'
+asks_case ask "$dir-many" 'git push origin topic a b c d main'
 wait
 mkdir -p "$work/gitcount"
 printf '#!/usr/bin/env bash\necho x >> "%s/starts"\nexec "%s" "$@"\n' "$work/gitcount" "$(command -v git)" > "$work/gitcount/git"

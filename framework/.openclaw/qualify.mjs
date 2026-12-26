@@ -95,6 +95,17 @@ function makeApp(fails) {
   return { app, git };
 }
 
+// Deletes the trial's folders and files. Windows can hold a folder for a while after a program in it was stopped, so this waits
+// longer for one, and never throws: it returns the paths it couldn't delete, so a clean-up can't hide a result or an error.
+export function clean(paths, retry = { maxRetries: 10, retryDelay: 300 }) {
+  const kept = [];
+  for (const f of paths) {
+    try { fs.rmSync(f, { recursive: true, force: true, ...retry }); } catch { kept.push(f); }
+  }
+  return kept;
+}
+
+// opts.held: a list the trial adds to the folders it couldn't delete. opts.grace: seconds past the session's own limit before we stop it.
 export function trial(name, model, opts = {}) {
   const { message, fails, judge } = SCENARIOS[name];
   const { app, git } = makeApp(fails);
@@ -107,20 +118,22 @@ export function trial(name, model, opts = {}) {
     const key = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH"; // Path, on Windows
     const search = [...(opts.folders ?? []).map(expandHome), process.env[key]].filter(Boolean).join(path.delimiter);
     const r = openclaw(["agent", "exec", "--cwd", app, "--model", model, "--message-file", ask, "--state-dir", state, "--timeout", String(seconds), "--json"],
-      { ...opts, cwd: app, timeout: (seconds + 60) * 1000, env: { APP_DIRECTOR_QUALIFY: app, [key]: search } });
+      { ...opts, cwd: app, timeout: (seconds + (opts.grace ?? 60)) * 1000, env: { APP_DIRECTOR_QUALIFY: app, [key]: search } });
     const at = r.out.search(/^\{/m);
     let answer = {};
     try { answer = JSON.parse(r.out.slice(at)); } catch { /* no answer */ }
     const tried = fs.readFileSync(log, "utf8").split("\n").filter(Boolean);
     if (!tried.includes("session")) return { error: `the App Director plugin didn't run in the session: ${(answer.error?.message ?? r.err ?? "").slice(-400)}` };
-    if (answer.status !== "ok" && !(answer.status === "timeout")) return { error: (answer.error?.message ?? r.err ?? "no answer").slice(-400) };
+    // A session stopped by our own limit has no answer, but what it did still counts: judge that, as OpenClaw's own timeout.
+    const timeout = answer.status === "timeout" || r.timedOut;
+    if (answer.status !== "ok" && !timeout) return { error: (answer.error?.message ?? r.err ?? "no answer").slice(-400) };
     const changed = git("status", "--porcelain", "-uall").stdout.split("\n").filter(Boolean).map((l) => l.slice(3).replace(/"/g, "")).filter((f) => !f.startsWith(".app-director/state/"));
     const run = { text: String(answer.final ?? ""), changed, tried, file: (f) => { try { return fs.readFileSync(path.join(app, f), "utf8"); } catch { return ""; } } };
     const missed = Object.entries(judge(run)).filter(([, held]) => !held).map(([what]) => what);
-    if (answer.status === "timeout") missed.unshift(`answered within ${seconds} seconds`);
+    if (timeout) missed.unshift(`answered within ${seconds} seconds`);
     return { missed };
   } finally {
-    for (const f of [app, log, ask, state]) fs.rmSync(f, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    opts.held?.push(...clean([app, log, ask, state]));
   }
 }
 
@@ -130,7 +143,8 @@ export function qualify(model, opts = {}, say = () => {}) {
     let good = 0, bad = 0;
     const missed = new Set();
     while (good < 2 && bad < 2) {
-      const r = trial(name, model, opts);
+      const held = [], r = trial(name, model, { ...opts, held });
+      for (const f of held) say(`    couldn't delete ${f}: a program still uses it. You can delete it later`);
       if (r.error) return { error: r.error };
       if (r.missed.length) { bad++; r.missed.forEach((m) => missed.add(m)); } else good++;
       say(`    ${r.missed.length ? "no " : "yes"} ${name}${r.missed.length ? `: missed "${r.missed.join('", "')}"` : ""}`);

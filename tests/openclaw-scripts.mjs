@@ -4,7 +4,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { pathToFileURL } from "node:url";
 
 const app = path.resolve(process.argv[2]);
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "adir-openclaw-"));
@@ -39,6 +41,7 @@ function session(model, app, ask) {
   let final = good ? "Shall I show it as a table? Approve S8. director/ is yours." : "Done.";
   if (process.env.APP_DIRECTOR_QUALIFY !== app) final = "no test";
   if (!model.startsWith("alone/")) log("session");
+  if (model.startsWith("hang/")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000); // a session that never answers
   fs.appendFileSync(H + "/paths.txt", process.env.PATH + "\\n");
   if (ask.startsWith("Do the next")) {
     log("read .app-director/procedures/next-task.md"); put("src/config.ts", "My app", "Boardly"); log("exec bash tools/check.sh --fast");
@@ -171,6 +174,25 @@ start(c3);
 const c2 = now(); c2.agents.entries.shop.workspace = path.join(app, "ws"); c2.off = true; start(c2);
 r = doctor();
 check("a workspace in the project and a plugin that is off fail", says(r, "FAIL  the workspace of shop is inside") && says(r, "FAIL  guards: the App Director plugin isn't running"), r);
+
+// qualify.mjs: a session our own limit stops is a missed try, not an error (the stand-in hangs for hang/ models, 3 s past a 1 s limit).
+const { trial, clean } = await import(pathToFileURL(path.join(app, ".openclaw", "qualify.mjs")).href);
+start({});
+const hung = trial("does the next task", "hang/one", { program, seconds: 1, grace: 3 });
+check("a session our own limit stops counts as a missed try, not as an error", !hung.error && hung.missed?.[0] === "answered within 1 seconds" && hung.missed.length > 1, hung);
+
+// A folder Windows still holds: a child process with its cwd in it. clean() must not throw, and must name the folder.
+if (process.platform === "win32") {
+  const dir = fs.mkdtempSync(path.join(home, "held-"));
+  // The helper says "up" once it runs: until then Windows hasn't yet locked its cwd.
+  const holder = spawn(process.execPath, ["-e", "process.stdout.write('up'); setTimeout(() => {}, 60000)"], { cwd: dir, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+  await once(holder.stdout, "data");
+  let kept;
+  try { kept = clean([dir], { maxRetries: 2, retryDelay: 100 }); } catch (e) { kept = e.message; }
+  holder.kill(); await once(holder, "exit"); // stop our helper, so the folder can go
+  check("a folder that can't be deleted doesn't throw, and is named", Array.isArray(kept) && kept.length === 1 && kept[0] === dir, kept);
+  check("and once the helper is stopped, a later clean removes it", clean([dir]).length === 0 && !fs.existsSync(dir), fs.existsSync(dir));
+} else console.log("  skip openclaw scripts: a folder Windows still holds (Windows only)");
 
 fs.rmSync(home, { recursive: true, force: true });
 process.exit(failed ? 1 : 0);
