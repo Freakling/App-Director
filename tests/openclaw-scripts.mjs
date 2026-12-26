@@ -133,6 +133,16 @@ const nameless = now(); delete nameless.agents.entries["proto-lake"].identity; s
 r = script("doctor.mjs");
 check("the doctor says which agents have no name", /^ {2}WARN {2}names: OpenClaw shows proto-lake as "Assistant"/m.test(r.out), r);
 
+start({ agents: { entries: { helper: { workspace: "/elsewhere" } } } });
+r = script("setup.mjs", "--agent", "helper", "--apply");
+check("an agent without a project is refused, and stays as it was", r.code === 1 && r.out.includes("may be used for other things") && JSON.stringify(now().agents.entries) === '{"helper":{"workspace":"/elsewhere"}}', r);
+r = script("setup.mjs", "--agent", "main");
+check("so is OpenClaw's own main", r.code === 1 && r.out.includes('the agent "main"'), r);
+start({ agents: { entries: { main: { cwd: app } } } });
+r = script("setup.mjs");
+check("an agent the human tied to this project is taken, whatever its id", r.code === 0 && r.out.includes("in OpenClaw: main,"), r);
+
+
 
 // doctor.mjs
 const inApp = (cmd, ...args) => spawnSync(cmd, args, { cwd: app, encoding: "utf8" }).stdout.trim();

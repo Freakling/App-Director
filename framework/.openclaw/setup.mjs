@@ -42,6 +42,9 @@ const roles = ["builder", "reviewer", "researcher"].map((r) => `${id}-${r}`);
 for (const name of [id, ...roles]) {
   const cwd = entryOf(name)?.cwd;
   if (cwd && !same(path.resolve(cwd), ROOT)) stop(`the agent "${name}" works in ${cwd}. Choose another id with --agent <id>.`);
+  // An agent without a project may be one the human uses for other things, as OpenClaw's own "main" is.
+  const shared = agents.defaults?.cwd && same(path.resolve(agents.defaults.cwd), ROOT);
+  if (!cwd && !shared && (name === "main" || entries[keyOf(name)])) stop(`the agent "${name}" isn't this project's, and may be used for other things. Choose a new id with --agent <id>. To use it here all the same, first set its cwd in OpenClaw to ${slash(ROOT)}.`);
 }
 
 // The name OpenClaw shows for an agent, "Assistant" without one: the project's title in AGENTS.md, with a role after it. A
