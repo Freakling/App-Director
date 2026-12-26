@@ -4,9 +4,15 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T71 · B40 · R1
+**Next IDs:** T71 · B41 · R1
 
 ## Queue
+
+### B40 · The OpenClaw doctor doesn't see a `contextTokens` limit below the model's context window · done · S · agent · med
+- Touches: framework/.openclaw/doctor.mjs, ONBOARDING.md, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md
+- Repro: in OpenClaw, give a model `contextWindow` 102400 and `contextTokens` 49152, and run the doctor → expected: it says that OpenClaw stops at the lower number / actual: it compares only `contextWindow`, and the conversation is summarised far too early
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B117
 
 ### B39 · A few rare commands still get past the command guard · done · S · agent · low
 - Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md, TASKS.md

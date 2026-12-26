@@ -31,7 +31,7 @@ else if (c.invalid) { console.error("OpenClaw config is invalid: openclaw doctor
 else if (a[0] === "config" && a[1] === "get") { console.log("a warning line"); console.log(JSON.stringify(c[a[2]] ?? {}, null, 1)); }
 else if (a[0] === "config" && a[1] === "patch") { if (c.broken) { console.error("invalid config"); process.exit(1); } if (!a.includes("--dry-run")) fs.writeFileSync(C, JSON.stringify(merge(c, JSON.parse(fs.readFileSync(a[3], "utf8"))))); }
 else if (a[0] === "plugins" && a[1] === "list") console.log(JSON.stringify({ plugins: fs.existsSync(H + "/extensions/app-director") ? [{ id: "app-director", enabled: !c.off, status: "loaded", rootDir: H + "/extensions/app-director" }] : [] }));
-else if (a[0] === "models") console.log(JSON.stringify({ models: [{ key: "good/one", contextWindow: c.window ?? 200000 }] }));
+else if (a[0] === "models") console.log(JSON.stringify({ models: [{ key: "good/one", contextWindow: c.window ?? 200000, contextTokens: c.tokens }] }));
 else if (a[0] === "agent" && a[1] === "exec") session(a[a.indexOf("--model") + 1], a[a.indexOf("--cwd") + 1], fs.readFileSync(a[a.indexOf("--message-file") + 1], "utf8"));
 else if (a[0] === "plugins" && a[1] === "install") { fs.cpSync(a[2], H + "/extensions/app-director", { recursive: true }); }
 // A session of a model that follows the procedures (good/*), or not (bad/*), or without the plugin (alone/*).
@@ -146,7 +146,16 @@ check("and nothing in the project", inApp("git", "status", "--porcelain") === ""
 start({ ...now(), window: 32768 });
 r = doctor();
 check("a context window too small for the work fails", r.code === 1 && says(r, "FAIL  context: good/one has a window of 32768"), r);
-const c1 = now(); delete c1.window; c1.agents.defaults.model.primary = "bad/two"; start(c1);
+start({ ...now(), window: 102400, tokens: 49152 });
+r = doctor();
+check("so does a lower contextTokens, where OpenClaw stops", r.code === 1 && says(r, "FAIL  context: good/one has a window of 49152"), r);
+start({ ...now(), tokens: 65536 });
+r = doctor();
+check("a contextTokens that is enough for the work, but below the window, is said", says(r, "WARN  context: OpenClaw stops good/one at 65536 tokens .contextTokens., and its window is 102400"), r);
+start({ ...now(), tokens: 102400 });
+r = doctor();
+check("and two equal numbers aren't", !r.out.includes("  context: "), r);
+const c1 = now(); delete c1.window; delete c1.tokens; c1.agents.defaults.model.primary = "bad/two"; start(c1);
 r = doctor("--models");
 check("one that doesn't fails, with what it missed", r.code === 1 && says(r, 'FAIL  model: bad/two failed "does the next task"') && r.out.includes("asked before committing") && r.out.includes("--build-anyway bad/two"), r);
 r = doctor("--build-anyway", "bad/two");
