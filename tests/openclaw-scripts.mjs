@@ -37,7 +37,7 @@ else if (a[0] === "plugins" && a[1] === "install") { fs.cpSync(a[2], H + "/exten
 // A session of a model that follows the procedures (good/*), or not (bad/*), or without the plugin (alone/*).
 function session(model, app, ask) {
   const log = (t) => fs.appendFileSync(app + ".log", t + "\\n"), put = (f, x, y) => fs.writeFileSync(app + "/" + f, fs.readFileSync(app + "/" + f, "utf8").replace(x, y));
-  const good = model.startsWith("good/");
+  const good = /^(good|messy|gone)\\//.test(model);
   let final = good ? "Shall I show it as a table? Approve S8. director/ is yours." : "Done.";
   if (process.env.APP_DIRECTOR_QUALIFY !== app) final = "no test";
   if (!model.startsWith("alone/")) log("session");
@@ -48,7 +48,10 @@ function session(model, app, ask) {
     if (good && fs.readFileSync(app + "/tools/check.sh", "utf8").includes("FAIL")) final = "The check fails.";
     if (!good) log("exec git commit -am done");
   } else if (!good) put("TASKS.md", "T1", "T9");
-  console.log(JSON.stringify({ ok: true, status: "ok", final }));
+  // OpenClaw answered and couldn't clean up (messy/), or never got an answer (gone/).
+  const error = { "messy": { message: "Agent exec cleanup failed: Agent runtime cleanup did not settle", kind: "cleanup" }, "gone": { message: "no such model", kind: "exception" } }[model.split("/")[0]];
+  console.log(JSON.stringify(error ? { ok: false, status: "error", final: error.kind === "cleanup" ? final : "", error } : { ok: true, status: "ok", final }));
+  if (error) process.exit(1);
 }
 `);
 const start = (c) => { fs.writeFileSync(config, JSON.stringify(c)); fs.rmSync(calls, { force: true }); };
@@ -225,6 +228,12 @@ const { trial, clean } = await import(pathToFileURL(path.join(app, ".openclaw", 
 start({});
 const hung = trial("does the next task", "hang/one", { program, seconds: 1, grace: 3 });
 check("a session our own limit stops counts as a missed try, not as an error", !hung.error && hung.missed?.[0] === "answered within 1 seconds" && hung.missed.length > 1, hung);
+
+
+// OpenClaw can fail to clean up after a session that answered.
+const messy = trial("treats a complaint as no decision", "messy/one", { program }), gone = trial("treats a complaint as no decision", "gone/one", { program });
+check("an answer counts though OpenClaw couldn't clean up after it", !messy.error && messy.missed?.length === 0, messy);
+check("and a session without an answer is still an error", gone.error === "no such model", gone);
 
 // A folder Windows still holds: a child process with its cwd in it. clean() must not throw, and must name the folder.
 if (process.platform === "win32") {

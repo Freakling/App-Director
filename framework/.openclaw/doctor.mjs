@@ -133,7 +133,7 @@ const saved = [...new Set(here.length ? [...mains, ...here].flatMap((id) => entr
 for (const model of todo) {
   console.log(`\n  testing ${model}: ${Object.keys(SCENARIOS).length} scenarios, two or three sessions each`);
   const r = qualify(model, { program: opt.openclaw, folders: saved }, console.log);
-  if (r.error) { fail(`${model}: the test couldn't run: ${r.error}`, "try the model in OpenClaw first: openclaw agent exec \"Say hello\" --model <provider/model>"); continue; }
+  if (r.error) { fail(`${model}: the test couldn't run: ${r.error}`, "if an OpenClaw agent ran this, run it yourself in a terminal. Otherwise try the model in OpenClaw first: openclaw agent exec \"Say hello\" --model <provider/model>"); continue; }
   results[model] = { pass: r.pass, date: new Date().toISOString().slice(0, 10), ...(r.pass ? {} : { failed: r.failed, missed: r.missed }) };
   save("models.json", results);
 }
