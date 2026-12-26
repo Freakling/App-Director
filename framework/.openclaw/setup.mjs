@@ -44,6 +44,15 @@ for (const name of [id, ...roles]) {
   if (cwd && !same(path.resolve(cwd), ROOT)) stop(`the agent "${name}" works in ${cwd}. Choose another id with --agent <id>.`);
 }
 
+// The name OpenClaw shows for an agent, "Assistant" without one: the project's title in AGENTS.md, with a role after it. A
+// name that is there stays, and a title another agent has already, as in a prototype's checkout, gives way to the id.
+const words = (s) => s.split(/[-_]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+const nameOf = (key) => entries[key]?.identity?.name ?? entries[key]?.name;
+const title = (() => { try { return /^# +(.+?)\s*$/m.exec(fs.readFileSync(path.join(ROOT, "AGENTS.md"), "utf8"))?.[1] ?? ""; } catch { return ""; } })();
+const taken = Object.keys(entries).filter((k) => ![id, ...roles].includes(agentId(k))).map(nameOf);
+const shown = nameOf(keyOf(id)) ?? (title && title.length <= 40 && !/[{}<>]/.test(title) && !taken.includes(title) ? title : words(id));
+const named = (name) => (nameOf(keyOf(name)) ? {} : { identity: { name: name === id ? shown : `${shown} ${words(name.slice(id.length + 1))}` } });
+
 const workspace = (name) => {
   const now = entryOf(name)?.workspace;
   return now && !inside(now) ? slash(now) : slash(path.join(stateDir(), `workspace-${name}`));
@@ -71,7 +80,7 @@ if (opt.workspaces) { makeWorkspaces(); process.exit(0); }
 const everyone = json(run(["config", "get", "tools", "--json"]))?.exec?.pathPrepend ?? [];
 const setFor = (name) => entryOf(name)?.tools?.exec?.pathPrepend ?? everyone;
 const { found, folders } = findPrograms([...new Set([id, ...roles].flatMap(setFor))], opt.also?.split(",").filter(Boolean));
-const base = (name) => ({ workspace: workspace(name), cwd: slash(ROOT), sandbox: { mode: "off" }, contextInjection: "never", memory: { search: { enabled: false } } });
+const base = (name) => ({ ...named(name), workspace: workspace(name), cwd: slash(ROOT), sandbox: { mode: "off" }, contextInjection: "never", memory: { search: { enabled: false } } });
 // OpenClaw asks about a command that isn't on its allowlist, and looks for programs in these folders first.
 const asks = { exec: { mode: "ask", ...(folders.length ? { pathPrepend: folders } : {}) } };
 const reads = ["read", "ls", "exec", "process", "view_image", "pdf"];

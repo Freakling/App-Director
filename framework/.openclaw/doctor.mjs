@@ -64,6 +64,8 @@ for (const id of here) {
   if (fs.existsSync(first)) fail(`workspace: OpenClaw's first-run task is left in ${slash(first)}, and ${id} is told to follow it`, "delete that file");
   if (gone.length && !inside(dir)) fail(`workspace: ${gone.join(", ")} missing in ${slash(dir)}, so OpenClaw would make its own files there`, SETUP);
 }
+const nameless = here.filter((id) => !(entries[id].identity?.name ?? entries[id].name));
+if (nameless.length) warn(`names: OpenClaw shows ${nameless.join(", ")} as "Assistant"`, SETUP);
 // Each program as an agent finds it: in the folders saved for it, then in the system's, not in this terminal's PATH.
 const everyone = json(run(["config", "get", "tools", "--json"]))?.exec?.pathPrepend ?? [];
 const sets = new Map(); // the folders → the agents that have them

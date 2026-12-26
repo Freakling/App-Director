@@ -6,6 +6,8 @@ Each entry lists what changed. **Upgrade steps** at the end of an entry cover bo
 
 - **The doctor sees when OpenClaw uses less of a model than it has.** OpenClaw has two settings for the size of a model's context, `contextWindow` and `contextTokens`, and stops at the lower one. The doctor now names both numbers when they differ, and fails when the lower one is too small for the work.
   - **Upgrade steps:** none. Run `node .openclaw/doctor.mjs` in a project that uses OpenClaw, to see whether this applies to you.
+- **The project's agents have names in OpenClaw.** The agent you talk to has your project's name, and the other three have their role after it, such as "Board Builder". A name you gave an agent yourself stays. Before, OpenClaw showed all four as "Assistant".
+  - **Upgrade steps:** In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`.
 
 ## 1.19.1 (2026-12-26)
 

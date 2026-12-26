@@ -117,6 +117,23 @@ check("another project's agent under a role's name is refused", r.code === 1 && 
 r = script("setup.mjs", "--agent", "shop-builder");
 check("a role's name isn't taken for the agent's", r.code === 1, r);
 
+const instructions = path.join(app, "AGENTS.md"), instructions0 = fs.readFileSync(instructions, "utf8");
+start({ agents: { entries: {} } });
+r = script("setup.mjs", "--agent", "shop", "--apply"); e = now().agents.entries;
+check("while the project has no title, the agents are named after the id", ["Shop", "Shop Builder", "Shop Reviewer", "Shop Researcher"].join() === TEAM.map((id) => e[id]?.identity?.name).join(), { r, e });
+fs.writeFileSync(instructions, instructions0.replace(/^# .*$/m, "# Corner Shop"));
+start({ agents: { entries: { shop: { cwd: app }, "shop-builder": { cwd: app, identity: { name: "Bob", emoji: "x" } } } } });
+r = script("setup.mjs", "--agent", "shop", "--apply"); e = now().agents.entries;
+check("with a title they have the project's name, and a name the human gave stays", ["Corner Shop", "Bob", "Corner Shop Reviewer", "Corner Shop Researcher"].join() === TEAM.map((id) => e[id]?.identity?.name).join() && e["shop-builder"].identity.emoji === "x", { r, e });
+start({ agents: { entries: { other: { cwd: "/another/project", identity: { name: "Corner Shop" } } } } });
+r = script("setup.mjs", "--agent", "proto-lake", "--apply"); e = now().agents.entries;
+check("a title another agent has already gives way to the id", e["proto-lake"]?.identity?.name === "Proto Lake" && e.other.identity.name === "Corner Shop", { r, e });
+fs.writeFileSync(instructions, instructions0);
+const nameless = now(); delete nameless.agents.entries["proto-lake"].identity; start(nameless);
+r = script("doctor.mjs");
+check("the doctor says which agents have no name", /^ {2}WARN {2}names: OpenClaw shows proto-lake as "Assistant"/m.test(r.out), r);
+
+
 // doctor.mjs
 const inApp = (cmd, ...args) => spawnSync(cmd, args, { cwd: app, encoding: "utf8" }).stdout.trim();
 const doctor = (...args) => script("doctor.mjs", ...args);
