@@ -6,6 +6,10 @@ Each entry lists what changed. **Upgrade steps** at the end of an entry cover bo
 
 - **OpenClaw's model test no longer stops when a session hangs.** The session counts as one missed try, and the test goes on. A temporary folder that a program still uses is named, so that you can delete it later. Before, the test ended with an error and no result.
   - **Upgrade steps:** none.
+- **Onboarding says who runs OpenClaw's setup command.** An agent that the plugin already guards can't change OpenClaw's own settings, so it gives you the command to run. Before, the step told that agent to run it, and it was refused.
+  - **Upgrade steps:** none.
+- **The command guard is fast in a repository with many branches.** With 2000 branches, a push that names several of them took 6 to 8 seconds and was then refused as too long to read. It takes under half a second now, and a push to main or of a tag still asks you.
+  - **Upgrade steps:** none.
 
 ## 1.19.0 (2026-12-25)
 

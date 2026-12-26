@@ -2025,7 +2025,7 @@ fi
 # a lone backslash.
 lower "$raw"
 if [[ $LC == *'director\\'* || $LC == *'\\director'* || $LC == *'.git\\'* || $LC == *'\\.git'* || $LC == *'records\\'* || $LC == *'\\records'* || ( $LC == *director* && $LC == *'state\\'* ) ]]; then vps[${#views[@]}]=${vps[0]:-0}; views+=("${raw//\\\\//}"); fi
-rf_dir=(); rf_out=(); cur_dir=(); cur_out=()   # what git was asked about each folder (B102), kept over the readings
+rf_dir=(); rf_out=(); rf_now=""; RL=(); RD=""; cur_dir=(); cur_out=()   # what git was asked about each folder (B102), kept over the readings
 
 # asks is set once, before the readings: a reason one reading adds stays when a later reading (a bash -c script, a
 # substitution) asks nothing, and a reason two readings name is printed once (ask() checks for it).
@@ -2097,28 +2097,36 @@ cd_to() { # cd_to <folder> <words after cd>: sets ask_to to where that cd goes f
   ask_cd "${1:-}" "$from"
 }
 # B102: what the push rules need of a repository is asked of git once in a run, however many words and readings ask. refs_of <folder>
-# sets RF to its branches and tags, a line each, with the remote's default branch (symbolic-ref only when the list lacks it, which a
-# default branch that was pruned does).
+# sets RL to its branches and tags, an entry each, and RD to the remote's default branch (symbolic-ref only when the list lacks it,
+# which a default branch that was pruned does). The entries are compared one by one (B116): a pattern over all of them in one text
+# takes seconds in a repository with a thousand branches, and the guard then refused a plain push. No ref's name holds a space or
+# a character of a glob, so the split needs no quoting.
 refs_of() {
-  local k d
+  local k out="" d IFS=$'\n'
+  [ "$rf_now" != "x$1" ] || return 0
   for ((k = 0; k < ${#rf_dir[@]}; k++)); do
-    [[ ${rf_dir[k]} != "$1" ]] || { RF="${rf_out[k]}"; return 0; }
+    [ "${rf_dir[k]}" != "$1" ] || { out="${rf_out[k]}"; break; }
   done
-  RF=$'\n'"$(git -C "$1" for-each-ref --format='%(refname) %(symref)' refs/heads refs/tags refs/remotes/origin/HEAD 2>/dev/null)"$'\n'
-  if [[ $RF != *$'\n''refs/remotes/origin/HEAD '* ]]; then
-    d="$(git -C "$1" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null)"
-    [[ -z $d ]] || RF+="refs/remotes/origin/HEAD $d"$'\n'
+  if ((k == ${#rf_dir[@]})); then
+    out="$(git -C "$1" for-each-ref --format='%(refname) %(symref)' refs/remotes/origin/HEAD refs/heads refs/tags 2>/dev/null)"
+    rf_dir+=("$1"); rf_out+=("$out")
   fi
-  rf_dir+=("$1"); rf_out+=("$RF")
+  RL=($out); RD=""; rf_now="x$1"
+  for d in ${RL[@]+"${RL[@]}"}; do
+    [[ $d != 'refs/remotes/origin/HEAD '* ]] || { RD="${d#* }"; break; }
+  done
+  [[ -n $RD ]] || RD="$(git -C "$1" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null)"
 }
-has_ref() { refs_of "$2"; [[ $RF == *$'\n'"$1 "* ]]; } # has_ref <full ref> <folder>
+has_ref() { # has_ref <full ref> <folder>
+  local e
+  refs_of "$2"
+  for e in ${RL[@]+"${RL[@]}"}; do [[ $e != "$1 "* ]] || return 0; done
+  return 1
+}
 ask_main() { # ask_main <branch> <folder>: whether it is main, master, gh-pages (GitHub Pages publishes it) or the remote's default branch
   [[ $1 == main || $1 == master || $1 == gh-pages ]] && return 0
   refs_of "$2"
-  local d="${RF#*$'\n'refs/remotes/origin/HEAD }"
-  [[ $d != "$RF" ]] || return 1
-  d="${d%%$'\n'*}"
-  [[ -n $d && $1 == "${d#refs/remotes/origin/}" ]]
+  [[ -n $RD && $1 == "${RD#refs/remotes/origin/}" ]]
 }
 ask_current() { # ask_current <folder>: asks when a push of the current branch goes to main, or when the guard can't tell where
   local b="$ask_branch" up k

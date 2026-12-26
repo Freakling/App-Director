@@ -4,9 +4,21 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T71 · B37 · R1
+**Next IDs:** T71 · B39 · R1
 
 ## Queue
+
+### B38 · The command guard refuses a plain push in a repository with many branches · done · S · agent · med
+- Touches: framework/.claude/hooks/guard-commands.sh, selftest.sh, CHANGELOG.md, TASKS.md
+- Repro: in a repository with 2000 branches, give the guard `git push origin topic a b c d` → expected: it passes, in well under a second / actual: after 6 to 8 seconds it's refused as too long to read in time
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B116
+
+### B37 · Onboarding tells an OpenClaw agent to run a setup command its own guard refuses · done · XS · agent · low
+- Touches: ONBOARDING.md, CHANGELOG.md, TASKS.md
+- Repro: in a project whose OpenClaw plugin is installed, upgrade from an OpenClaw agent and follow ONBOARDING.md to the Apply step → expected: the agent asks the human to run `node .openclaw/setup.mjs --agent <id> --apply` / actual: the step told the agent to run it, and the plugin refuses it
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B114
 
 ### B36 · The doctor's model test crashes when Windows still holds its temporary folder · done · S · agent · med
 - Touches: framework/.openclaw/openclaw.mjs, framework/.openclaw/qualify.mjs, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md
