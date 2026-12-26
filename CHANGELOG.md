@@ -10,6 +10,8 @@ Each entry lists what changed. **Upgrade steps** at the end of an entry cover bo
   - **Upgrade steps:** In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`.
 - **Onboarding gives your project an agent of its own in OpenClaw.** It proposes a new one with your project's name, and setup refuses an agent that has no project yet, since you may use it for other things. Before, it could turn your general agent into the project's.
   - **Upgrade steps:** none.
+- **You choose the agents' model during the OpenClaw setup.** Onboarding asks which model the project's four agents use, and `node .openclaw/setup.mjs --model <provider/model>` sets it for all four. Without it, each agent keeps the model it has. Before, they stayed on OpenClaw's default model until you changed each one yourself.
+  - **Upgrade steps:** none.
 
 ## 1.19.1 (2026-12-26)
 

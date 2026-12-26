@@ -4,9 +4,15 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T71 · B43 · R1
+**Next IDs:** T71 · B44 · R1
 
 ## Queue
+
+### B43 · The OpenClaw setup doesn't give the four agents the model the human chose · done · S · agent · med
+- Touches: framework/.openclaw/setup.mjs, ONBOARDING.md, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md
+- Repro: follow onboarding's OpenClaw section and choose a model that isn't OpenClaw's default → expected: setup sets it on the four agents / actual: only the Model sizing block in AGENTS.md is written, and the agents keep OpenClaw's default model
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B120
 
 ### B42 · Onboarding turns the human's general OpenClaw agent into the project's agent · done · XS · agent · med
 - Touches: framework/.openclaw/setup.mjs, ONBOARDING.md, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md

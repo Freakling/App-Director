@@ -142,6 +142,15 @@ start({ agents: { entries: { main: { cwd: app } } } });
 r = script("setup.mjs");
 check("an agent the human tied to this project is taken, whatever its id", r.code === 0 && r.out.includes("in OpenClaw: main,"), r);
 
+start({ agents: { entries: { shop: { cwd: app, model: { primary: "old/one", fallbacks: ["old/two"] } } } } });
+r = script("setup.mjs", "--agent", "shop", "--model", "good/one", "--apply"); e = now().agents.entries;
+check("--model gives all four the model, and fallbacks stay", JSON.stringify(e.shop.model) === '{"primary":"good/one","fallbacks":["old/two"]}' && TEAM.slice(1).every((id) => e[id].model === "good/one"), { r, e });
+r = script("setup.mjs", "--agent", "shop", "--apply");
+check("without it each keeps its model", now().agents.entries["shop-builder"].model === "good/one" && now().agents.entries.shop.model.primary === "good/one", now());
+r = script("setup.mjs", "--agent", "shop", "--model", "one");
+check("a model's name without its provider is refused", r.code === 1 && r.out.includes("<provider>/<model>"), r);
+
+
 
 
 // doctor.mjs

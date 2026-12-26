@@ -10,6 +10,7 @@
 // folder for its temporary files only. OpenClaw's own instruction files and memory search are off for these four, and they
 // get the folders of the programs the workflow and the app's stack need. Agents and settings it doesn't name stay as they are.
 // --also <name,name> looks for more programs the app uses.
+// --model <provider/model> gives the four agents this model; without it each keeps the one it has, or OpenClaw's default.
 // --openclaw <openclaw.mjs> names the program when `openclaw` isn't on the PATH.
 import fs from "node:fs";
 import path from "node:path";
@@ -17,10 +18,11 @@ import { ROOT, WORKSPACE_FILES, commandLine, inside, json, openclaw, options, sl
 import { agentId, expandHome } from "./plugin/core.js";
 import { findPrograms } from "./programs.mjs";
 
-const opt = options(["agent", "openclaw", "also"], ["apply", "workspaces"]);
+const opt = options(["agent", "openclaw", "also", "model"], ["apply", "workspaces"]);
 const run = (args, timeout) => openclaw(args, { program: opt.openclaw, timeout });
 const stop = (text) => { console.error(`setup: ${text}`); process.exit(1); };
 
+if (opt.model && !/^[^\s/]+\/\S+$/.test(opt.model)) stop(`"${opt.model}" isn't a model's name: write <provider>/<model>, as openclaw models list prints it.`);
 if (!run(["--version"]).ok) stop("openclaw didn't start. Install it, or name it with --openclaw <path to openclaw.mjs>.");
 const got = run(["config", "get", "agents", "--json"]);
 // A config OpenClaw can't read says nothing about the agents there are, so nothing is planned from it.
@@ -83,7 +85,9 @@ if (opt.workspaces) { makeWorkspaces(); process.exit(0); }
 const everyone = json(run(["config", "get", "tools", "--json"]))?.exec?.pathPrepend ?? [];
 const setFor = (name) => entryOf(name)?.tools?.exec?.pathPrepend ?? everyone;
 const { found, folders } = findPrograms([...new Set([id, ...roles].flatMap(setFor))], opt.also?.split(",").filter(Boolean));
-const base = (name) => ({ ...named(name), workspace: workspace(name), cwd: slash(ROOT), sandbox: { mode: "off" }, contextInjection: "never", memory: { search: { enabled: false } } });
+// A model with fallbacks keeps them.
+const modelOf = (name) => (!opt.model ? {} : { model: entries[keyOf(name)]?.model && typeof entries[keyOf(name)].model === "object" ? { primary: opt.model } : opt.model });
+const base = (name) => ({ ...named(name), ...modelOf(name), workspace: workspace(name), cwd: slash(ROOT), sandbox: { mode: "off" }, contextInjection: "never", memory: { search: { enabled: false } } });
 // OpenClaw asks about a command that isn't on its allowlist, and looks for programs in these folders first.
 const asks = { exec: { mode: "ask", ...(folders.length ? { pathPrepend: folders } : {}) } };
 const reads = ["read", "ls", "exec", "process", "view_image", "pdf"];
