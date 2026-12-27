@@ -190,6 +190,16 @@ for (const [command, windows] of here) {
   const r = await exec(command, windows);
   check(`a cd to the folder the agent is in is refused: ${command}${windows ? " (Windows)" : ""}`, r?.block === true && r.blockReason.includes("already in this folder") && r.blockReason.includes("run just `bash tools/check.sh`"), r ?? "passed");
 }
+// OpenClaw refuses joined commands and pipes on Windows, so the hint names each command on its own there.
+for (const [rest, windows, hint] of [
+  ["ls tests; ls tools", true, "run just `ls tests`, then `ls tools`, each as a command of its own"],
+  ["git status --short && git log -1 | head -3", true, "run just `git status --short`, then `git log -1`, each as a command of its own"],
+  ['grep -n "a;b|c" x.txt | head', true, 'run just `grep -n "a;b|c" x.txt`'],
+  ["ls tests; ls tools", false, "run just `ls tests; ls tools`"],
+]) {
+  const r = await exec(`cd ${slashed}; ${rest}`, windows);
+  check(`the hint after a cd is one OpenClaw takes: ${rest}${windows ? " (Windows)" : ""}`, r?.blockReason?.replace(/\.$/, "").endsWith(hint) === true, r ?? "passed");
+}
 const both = await exec(`cd ${slashed} && .\\tools\\check.sh`, true);
 check("and a script by its path after it is named with bash", both?.blockReason?.includes("run just `bash tools/check.sh`") === true, both ?? "passed");
 for (const [command, workdir] of [["cd product && git status"], [`cd ${slashed}/product; git status`], ["cd .. && git status"], [`cd ${slashed} && git status`, "product"], [`cd ${slashed}`]]) {
@@ -200,8 +210,11 @@ const reset = await exec(`cd ${slashed} && git reset --hard`, true), pushed = aw
 check("the guard's refusal wins over the hint", reset?.block === true && reset.blockReason.includes("git reset") && !reset.blockReason.includes("already in this folder"), reset ?? "passed");
 check("and what it would ask the human about gets the hint first", pushed?.block === true && pushed.blockReason.includes("run just `git push origin main`"), pushed ?? "passed");
 check("every agent is told how to run commands", ["ddd", "ddd-builder", "ddd-reviewer", "ddd-researcher"].every((id) => sessionContext(app, id).includes("You are already in the app's folder") && sessionContext(app, id).includes("`bash tools/check.sh`")));
+// On Windows every agent is told which commands OpenClaw refuses there.
+const contextOf = (id, windows) => sessionContext(app, id, [], {}, "", windows);
+check("on Windows every agent is told which forms OpenClaw refuses", ["ddd", "ddd-builder", "ddd-reviewer", "ddd-researcher"].every((id) => contextOf(id, true).includes("OpenClaw refuses these on Windows") && !contextOf(id, false).includes("OpenClaw refuses these on Windows")));
 // PowerShell splits an Approved: line at its double quotes, so on Windows the agent is told how to write it.
-const example = (id, windows) => /`(git commit -m 'docs: [^`]+) -- <paths>`/.exec(sessionContext(app, id, [], {}, "", windows))?.[1];
+const example = (id, windows) => /`(git commit -m "docs: [^`]+) -- <paths>`/.exec(sessionContext(app, id, [], {}, "", windows))?.[1];
 const written = example("ddd", true);
 check("on Windows the project's agent is told how to write an Approved: line", written?.includes('\\"Approve S3\\"') === true && !example("ddd", false) && !example("ddd-reviewer", true));
 check("and such a commit passes the guards", Boolean(written) && (await exec(`${written} -- src/x.txt`, true)) === undefined);

@@ -66,7 +66,7 @@ function writes(tool, p, tools) {
   if (!tools.includes(tool)) return `the tool ${tool} isn't one for reading`;
   if (tool === "exec" || tool === "bash") {
     if (Object.keys(p.env ?? {}).length) return "a command with env can do more than read";
-    if (!readsOnly(p.command)) return "a command may only read: one git grep, diff, log, show, status, blame or ls-files, or grep, rg, ls, cat, head, tail, wc, Get-Content, Get-ChildItem or Select-String, without | ; & < > $ ( ) { } or a backtick";
+    if (!readsOnly(p.command)) return "a command may only read: one git grep, diff, log, show, status, blame or ls-files, or grep, rg, ls, cat, head, tail or wc, without | ; & < > $ ( ) { } or a backtick";
   }
   return "";
 }
@@ -398,6 +398,23 @@ function scriptByPath(from, command) {
   return undefined;
 }
 
+// A command's parts, to be run one at a time, each without what it pipes to: OpenClaw refuses them joined on Windows. A
+// command with a block or a group in it stays whole.
+function oneAtATime(command) {
+  const parts = [];
+  let from = 0, cut;
+  for (const { 0: text, index } of [...command.matchAll(PARTS), { 0: ";", index: command.length }]) {
+    if (/^[(){}]$/.test(text)) return [command];
+    if (text === "|") cut ??= index;
+    if (!/^(;|&&|\|\||\n)$/.test(text)) continue;
+    const part = command.slice(from, cut ?? index).trim();
+    if (part) parts.push(part);
+    from = index + text.length;
+    cut = undefined;
+  }
+  return parts.length ? parts : [command];
+}
+
 const CD_FIRST = /^\s*(?:cd|set-location|sl|pushd)\s+(?:-(?:literal)?path\s+)?("[^"]*"|'[^']*'|[^\s;&|"']+)\s*(?:&&|;)\s*(\S[\s\S]*)$/i;
 
 // Why this command is to be typed another way, or "". OpenClaw refuses a cd joined to a command even when the human
@@ -408,7 +425,11 @@ function retype(root, workdir, command, windows, powershell) {
   const here = cd && same(plainPath(from, unquoted(cd[1]), windows), from);
   const rest = here ? cd[2] : command;
   const script = powershell ? scriptByPath(from, rest) : undefined;
-  if (here) return `you're already in this folder, run just \`${script ? rest.slice(0, script.at) + script.typed + rest.slice(script.end) : rest}\``;
+  if (here) {
+    const typed = script ? rest.slice(0, script.at) + script.typed + rest.slice(script.end) : rest;
+    const [first, ...more] = windows ? oneAtATime(typed) : [typed];
+    return `you're already in this folder, run just \`${first}\`${more.map((c) => `, then \`${c}\``).join("")}${more.length ? ", each as a command of its own" : ""}`;
+  }
   return script ? `on Windows a .sh file started by its path doesn't run and prints nothing, which looks like a pass. Type \`${script.typed}\` instead` : "";
 }
 
@@ -525,11 +546,22 @@ function roleContext(id, team) {
   return ready.length ? ["## Your agents", `Start them with \`sessions_spawn\`, always with \`model\`: ${ready.map((r) => `the ${r} is agentId "${me}-${r}"`).join(", ")}.`] : [];
 }
 
-// How to run a command in OpenClaw, and on Windows, for the agent that commits, how to write an Approved: line, whose
-// quotes PowerShell 5.1 would otherwise take apart.
+// How to run a command in OpenClaw. On Windows its approval reads a command by rules of its own, before the human sees it: a
+// single quote is an ordinary sign there, so only double quotes protect ; & | < > ( ) ^, and nothing protects % $ and a
+// backtick. PowerShell's own commands aren't programs it can find. The agent that commits is also told how to write an
+// Approved: line, whose double quotes PowerShell 5.1 would otherwise take apart.
 function commandsContext(id, windows) {
-  const commits = windows && !roleOf(id) && "A commit message with double quotes, as an `Approved:` line has, is split apart by PowerShell. Give each line its own `-m` in single quotes and write each double quote in it as `\\\"`: `git commit -m 'docs: the change' -m 'Approved: S3 2026-12-25 \\\"Approve S3\\\" 1a2b3c4d' -- <paths>`. Take the line from `bash tools/records.sh trailer` and change nothing else in it, except that an apostrophe is doubled. If the commit is refused because the message kept the backslashes, this is PowerShell 7: write plain double quotes.";
-  return ["## Running commands", "You are already in the app's folder, so run one plain command at a time, without a `cd` in front. Start scripts with `bash`, for example `bash tools/check.sh`.", commits];
+  const forms = windows && [
+    "OpenClaw refuses these on Windows before the human sees them, so write them the other way at once:",
+    "- Two commands in one, with `;` or `&&`: run each on its own.",
+    "- A pipe or a redirect, such as `| head`, `>` or `2>$null`: leave it out. `grep -m 20` and `head -40 file` keep the output short.",
+    "- Single quotes around a pattern or a message: use double quotes, `grep -n -e \"^func \" -e \"^var \" file`.",
+    "- `%`, `$`, a backtick or a line break, inside quotes too: leave them out.",
+    "- PowerShell's own commands, `powershell -Command` and `bash -c`: use `grep`, `ls`, `cat`, `head` or `git grep`, without a shell in front.",
+    "When a search is refused, write the search another way. Don't read whole files instead: that fills your context.",
+  ].join("\n");
+  const commits = windows && !roleOf(id) && "Write a commit message in double quotes, one `-m` for each paragraph. Only an `Approved:` line goes in single quotes, because PowerShell splits a message at the double quotes in it, and each double quote in that line is written as `\\\"`: `git commit -m \"docs: the change (T12)\" -m 'Approved: S3 2026-12-25 \\\"Approve S3\\\" 1a2b3c4d' -- <paths>`. Take the line from `bash tools/records.sh trailer` and change nothing else in it, except that an apostrophe is doubled. If the commit is refused because the message kept the backslashes, this is PowerShell 7: write plain double quotes in that line.";
+  return ["## Running commands", "You are already in the app's folder, so run one plain command at a time, without a `cd` in front. Start scripts with `bash`, for example `bash tools/check.sh`.", forms, commits];
 }
 
 // Where files go. The workspace is the agent's own folder in OpenClaw, whose prompt calls it the place for its memory.
