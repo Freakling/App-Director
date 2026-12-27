@@ -210,6 +210,7 @@ const reset = await exec(`cd ${slashed} && git reset --hard`, true), pushed = aw
 check("the guard's refusal wins over the hint", reset?.block === true && reset.blockReason.includes("git reset") && !reset.blockReason.includes("already in this folder"), reset ?? "passed");
 check("and what it would ask the human about gets the hint first", pushed?.block === true && pushed.blockReason.includes("run just `git push origin main`"), pushed ?? "passed");
 check("every agent is told how to run commands", ["ddd", "ddd-builder", "ddd-reviewer", "ddd-researcher"].every((id) => sessionContext(app, id).includes("You are already in the app's folder") && sessionContext(app, id).includes("`bash tools/check.sh`")));
+check("the project's agent is told to start its agents without a time limit", sessionContext(app, "ddd", ["ddd", "ddd-builder"]).includes("`runTimeoutSeconds: 0`") && !sessionContext(app, "ddd-builder", ["ddd", "ddd-builder"]).includes("runTimeoutSeconds"));
 // On Windows every agent is told which commands OpenClaw refuses there.
 const contextOf = (id, windows) => sessionContext(app, id, [], {}, "", windows);
 check("on Windows every agent is told which forms OpenClaw refuses", ["ddd", "ddd-builder", "ddd-reviewer", "ddd-researcher"].every((id) => contextOf(id, true).includes("OpenClaw refuses these on Windows") && !contextOf(id, false).includes("OpenClaw refuses these on Windows")));

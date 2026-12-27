@@ -6,6 +6,8 @@ Each entry lists what changed. **Upgrade steps** at the end of an entry cover bo
 
 - **On Windows, OpenClaw agents are told which commands OpenClaw refuses, and what to write instead.** OpenClaw refuses two commands in one, pipes, PowerShell's own commands, and single quotes around round brackets, before you're asked. The agents now write commit messages in double quotes, and a hint about a command names one that works. Before, they were taught forms that OpenClaw refuses and spent time and context on trying others.
   - **Upgrade steps:** In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`.
+- **Builders in OpenClaw have no time limit.** The project's agent now starts the builder, the reviewer and the researcher without one. Before, it could choose a limit itself, and the time spent waiting for your answer to a command counted, so a builder could stop with half-written files and no report.
+  - **Upgrade steps:** In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`.
 
 ## 1.20.0 (2026-12-26)
 

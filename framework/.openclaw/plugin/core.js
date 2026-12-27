@@ -543,7 +543,7 @@ function roleContext(id, team) {
     return [`## You are the ${role}`, text, here];
   }
   const ready = ROLES.filter((r) => team.includes(`${me}-${r}`));
-  return ready.length ? ["## Your agents", `Start them with \`sessions_spawn\`, always with \`model\`: ${ready.map((r) => `the ${r} is agentId "${me}-${r}"`).join(", ")}.`] : [];
+  return ready.length ? ["## Your agents", `Start them with \`sessions_spawn\`, always with \`model\` and with \`runTimeoutSeconds: 0\`, which means no time limit: ${ready.map((r) => `the ${r} is agentId "${me}-${r}"`).join(", ")}.`] : [];
 }
 
 // How to run a command in OpenClaw. On Windows its approval reads a command by rules of its own, before the human sees it: a
