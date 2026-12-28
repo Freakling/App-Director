@@ -4,9 +4,21 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T71 · B47 · R1
+**Next IDs:** T71 · B49 · R1
 
 ## Queue
+
+### B48 · A builder in OpenClaw can be cut off by a time limit · done · XS · agent · med
+- Touches: framework/.app-director/procedures/next-task.md, framework/.openclaw/plugin/core.js, tests/openclaw-plugin.mjs, CHANGELOG.md, TASKS.md
+- Repro: in OpenClaw, let the project's agent start a builder for an item whose commands wait for the human's answer → expected: the builder works until it reports / actual: neither the procedure nor the plugin names a time limit, so the agent picks one, the waiting counts, and the builder is stopped with half-written files and no report
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B125
+
+### B47 · In OpenClaw on Windows, the agents are taught commands that OpenClaw refuses · done · S · agent · high
+- Touches: framework/.openclaw/plugin/core.js, framework/.claude/hooks/guard-commands.sh, tests/openclaw-plugin.mjs, CHANGELOG.md, TASKS.md
+- Repro: on Windows, let the project's agent in OpenClaw commit with `git commit -m 'fix: the change (T5)'`, or run `cd <the project>; ls tests; ls tools` → expected: the agent is told forms that OpenClaw accepts, and a refusal names a command that works / actual: the plugin teaches single quotes, which OpenClaw refuses around round brackets, its hint names both commands joined with `;`, and the guard suggests a heredoc. OpenClaw refuses all three, and the agent tries one form after another until its context is full
+- Brief: Scope › Planned framework changes
+- Source: Director-Driven-Development B124
 
 ### B46 · The project's skills aren't in the menu OpenClaw opens at `/` · done · S · agent · med
 - Touches: framework/.openclaw/setup.mjs, framework/.openclaw/doctor.mjs, tests/openclaw-scripts.mjs, CHANGELOG.md, TASKS.md
