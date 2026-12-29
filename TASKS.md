@@ -4,9 +4,15 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T71 · B49 · R1
+**Next IDs:** T71 · B50 · R1
 
 ## Queue
+
+### B49 · An approval typed in OpenClaw's own chat page is never recorded · done · S · agent · high
+- Touches: framework/.openclaw/plugin/core.js, tests/openclaw-plugin.mjs, CHANGELOG.md, TASKS.md
+- Repro: in OpenClaw's own chat page, have the project's agent register a record summary and type `ok S<n>` → expected: the approval is recorded, as `design.md` says / actual: the summary stays registered and nobody is told why, because the plugin asks for a sender and OpenClaw names none for its own chat page, only the device it has checked
+- Brief: (none)
+- Source: Director-Driven-Development B126
 
 ### B48 · A builder in OpenClaw can be cut off by a time limit · done · XS · agent · med
 - Touches: framework/.app-director/procedures/next-task.md, framework/.openclaw/plugin/core.js, tests/openclaw-plugin.mjs, CHANGELOG.md, TASKS.md

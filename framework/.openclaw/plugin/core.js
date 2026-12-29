@@ -263,17 +263,32 @@ function whoOf(ctx) {
 // --- the human's approval of a record summary --------------------------------------------------------
 // record-approval.sh judges the human's message and records it, as in Claude Code, and record-watch.sh ties a summary to
 // the session that registered it. What this file adds is who wrote the message, from OpenClaw's own labels: a person's
-// message has the trigger "user", a sender, and no origin but external_user. One from another session, a subagent or a
-// schedule has another origin or no sender, and never counts. A message OpenClaw doesn't label counts as no approval.
-export function fromPerson(ctx) {
+// message has the trigger "user", no origin but external_user, and a sender, or, from OpenClaw's own chat page and its
+// terminal UI, which get no sender, the device whose signature OpenClaw checked. One from another session, a subagent or a
+// schedule has another origin, and never counts. A message with neither label (openclaw agent, which an agent's command can
+// run too) counts as no approval.
+const typedHere = (ctx) => (ctx.channel ?? ctx.messageProvider) === "webchat" && Boolean(ctx.requesterDeviceId);
+const maybePerson = (ctx) => {
   const kind = ctx.inputProvenance?.kind;
-  return ctx.trigger === "user" && !ctx.jobId && Boolean(ctx.senderId) && (kind === undefined || kind === "external_user") && !whoOf(ctx).agent_id;
+  return ctx.trigger === "user" && !ctx.jobId && (kind === undefined || kind === "external_user") && !whoOf(ctx).agent_id;
+};
+export const fromPerson = (ctx) => maybePerson(ctx) && (Boolean(ctx.senderId) || typedHere(ctx));
+
+// What the assistant is told when a message reads as an approval and can't count as one: said, or nobody knows why.
+async function notCounted(root, prompt) {
+  const [, word, id] = /^\s*(\S{1,40}?)[.!]?(?:\s+(S\d{1,9})[.!]?)?\s*$/i.exec(prompt) ?? [];
+  if (!word || (await runBash(root, ["tools/records.sh", "word", word])).code !== 0) return "";
+  if (!id && !/^S\d+ \S+ registered\b/m.test((await runBash(root, ["tools/records.sh", "status"])).out ?? "")) return "";
+  return `App Director: this message approves no record summary, because OpenClaw named neither a sender nor a checked device for it, as for a message sent with openclaw agent. Tell the human so. They approve by typing the word${id ? ` and the id ("${word} ${id}")` : " and the summary's id"} in OpenClaw's own chat page, or in their own terminal in the project with: bash tools/records.sh approve ${id ?? "<id>"}`;
 }
 
 // session → the summary approved this turn, until OpenClaw says the sender is the owner; or HOOK_FAILED while the approval hook
 // runs and after it failed, since what it recorded or left standing then isn't known.
 const unconfirmed = new Map();
 const HOOK_FAILED = "";
+// session → the last message judged, with its run and what was told. OpenClaw builds the prompt again when it retries a run,
+// and the same message read twice would pass for the human's next one, which withdraws the approval.
+const judged = new Map();
 
 // Withdraws the summary the session waits with, or every approval no commit has used when the hook failed. When even that
 // fails, the session stays unconfirmed, so no tool runs in it.
@@ -286,10 +301,13 @@ async function withdraw(root, session) {
 
 // before_prompt_build: records an approval, or withdraws an unused one, and returns what the assistant is told about it.
 export async function recordMessage(root, event, ctx) {
-  if (!fromPerson(ctx)) return "";
-  const who = whoOf(ctx);
+  const prompt = String(event.currentUserMessage ?? event.prompt ?? "");
+  if (!fromPerson(ctx)) return maybePerson(ctx) ? notCounted(root, prompt) : "";
+  const who = whoOf(ctx), last = judged.get(who.session_id);
+  if (ctx.runId && last?.run === ctx.runId && last.prompt === prompt) return last.told;
+  judged.delete(who.session_id);
   unconfirmed.set(who.session_id, HOOK_FAILED);
-  const { code, out } = await runScript(root, "record-approval.sh", { ...who, prompt: String(event.currentUserMessage ?? event.prompt ?? "") }, ["prompt"]);
+  const { code, out } = await runScript(root, "record-approval.sh", { ...who, prompt }, ["prompt"]);
   if (code !== 0) {
     await withdraw(root, who.session_id);
     unconfirmed.set(who.session_id, HOOK_FAILED); // confirmOwner stops the run, or the first tool call is refused
@@ -297,6 +315,7 @@ export async function recordMessage(root, event, ctx) {
   }
   const id = /the human approved summary (S\d+)/.exec(out)?.[1];
   if (id) unconfirmed.set(who.session_id, id); else unconfirmed.delete(who.session_id);
+  if (ctx.runId) judged.set(who.session_id, { run: ctx.runId, prompt, told: out.trim() });
   return out.trim();
 }
 

@@ -318,17 +318,20 @@ check("and all that nothing is remembered outside the project", ["ddd", "ddd-bui
 check("a workspace in the project isn't named for them", !tells("ddd", app).includes("your own folder") && tells("ddd", app).includes("a folder outside the project"));
 check("a temporary file in that folder passes the guards", (await call("write", { path: path.join(space, "try.mjs"), content: "x" }, { sessionKey: "agent:ddd:main" })) === undefined);
 
-// The human's approval. The contexts are those a gateway of OpenClaw 2026.12.16 gave for each kind of message.
+// The human's approval. The contexts are those a gateway of OpenClaw 2026.12.16 gave for each kind of message: page is one
+// typed in its own chat page, command one sent with openclaw agent.
 const sh = (...args) => spawnSync(process.platform === "win32" ? path.join(process.env.ProgramFiles, "Git", "bin", "bash.exe") : "bash", ["tools/records.sh", ...args], { cwd: app, encoding: "utf8" }).stdout;
 const typed = { trigger: "user", sessionKey: "agent:a:main", sessionId: "s-1", senderId: "me", agentId: "a" };
+const page = { ...typed, senderId: undefined, channel: "webchat", messageProvider: "webchat", requesterDeviceId: "31b5f230" };
+const command = { ...typed, senderId: undefined };
 const others = {
-  "another session": { ...typed, senderId: undefined, inputProvenance: { kind: "inter_session", sourceTool: "sessions_send" } },
-  "a subagent's report": { ...typed, senderId: undefined, inputProvenance: { kind: "inter_session", sourceTool: "subagent_announce" } },
-  "a schedule": { ...typed, trigger: "cron", senderId: undefined, jobId: "j", inputProvenance: { kind: "internal_system", sourceTool: "cron" } },
-  "a subagent's task": { ...typed, senderId: undefined, sessionKey: "agent:a:subagent:1" },
-  "a message without a sender": { ...typed, senderId: undefined },
+  "another session": { ...page, inputProvenance: { kind: "inter_session", sourceTool: "sessions_send" } },
+  "a subagent's report": { ...page, inputProvenance: { kind: "inter_session", sourceTool: "subagent_announce" } },
+  "a schedule": { ...page, trigger: "cron", jobId: "j", inputProvenance: { kind: "internal_system", sourceTool: "cron" } },
+  "a subagent's task": { ...page, sessionKey: "agent:a:subagent:1" },
 };
-check("a typed message is a person's", fromPerson(typed) && fromPerson({ ...typed, inputProvenance: { kind: "external_user" } }));
+check("a typed message is a person's", [typed, page].every((ctx) => fromPerson(ctx) && fromPerson({ ...ctx, inputProvenance: { kind: "external_user" } })));
+check("one without a sender or a checked device isn't", ![command, { ...page, requesterDeviceId: undefined }, { ...page, channel: "discord" }].some(fromPerson));
 fs.writeFileSync(path.join(app, ".app-director", "state", "sum.md"), "## product/decisions.md\n+ - 2026-12-24 · tested\n");
 const register = async (ctx) => {
   const command = "bash tools/records.sh summary .app-director/state/sum.md";
@@ -343,7 +346,21 @@ for (const [name, ctx] of Object.entries(others)) {
   const told = await say(`ok ${id}`, ctx);
   check(`${name} never approves`, !fromPerson(ctx) && told === "" && state(id) === "registered", { told, state: state(id) });
 }
-let told = await say(`Approve ${id}`);
+for (const [name, ctx] of [["openclaw agent", command], ["a chat page without a device", { ...page, requesterDeviceId: undefined }]]) {
+  const answers = [await say(`ok ${id}`, ctx), await say("ok", ctx)];
+  check(`an approval from ${name} doesn't count, and the assistant is told why`, state(id) === "registered" && answers.every((a) => a.includes("approves no record summary")), answers);
+}
+check("a message from there that is no approval is left alone", (await say("what's next?", command)) === "" && (await say("continue", command)) === "");
+let told = await say(`Approve ${id}`, { ...page, runId: "r-1" });
+check("an approval typed in OpenClaw's chat page is recorded", told.includes(`approved summary ${id}`) && state(id) === "approved", { told, state: state(id) });
+check("and withdrawn when the page's user isn't the owner", (await confirmOwner(app, { senderIsOwner: false }, page))?.outcome === "block" && state(id) === "withdrawn", state(id));
+id = await register(page);
+told = await say("ok", { ...page, runId: "r-2" });
+await confirmOwner(app, { senderIsOwner: true }, page);
+check("a run OpenClaw tries again keeps its approval", (await say("ok", { ...page, runId: "r-2" })) === told && told.includes(`approved summary ${id}`) && (await confirmOwner(app, { senderIsOwner: true }, page)) === undefined && state(id) === "approved", { told, state: state(id) });
+check("and the next run's message is a new one", (await say("ok", { ...page, runId: "r-3" })) !== told && state(id) === "withdrawn", state(id));
+id = await register(typed);
+told = await say(`Approve ${id}`);
 check("the director's typed approval is recorded, and the assistant is told", told.includes(`approved summary ${id}`) && state(id) === "approved", { told, state: state(id) });
 check("the owner's stands", (await confirmOwner(app, { senderIsOwner: true }, typed)) === undefined && state(id) === "approved");
 told = await say("wait, change the second line");

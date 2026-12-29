@@ -2,6 +2,13 @@
 
 Each entry lists what changed. **Upgrade steps** at the end of an entry cover both framework fixes and app-owned file updates (AGENTS.md, TASKS.md, product/brief.md), so every project reaches the same capability level after upgrading. Onboarding carries them out; the fast upgrade mode runs only these steps, and the full mode also re-checks everything as if newly installed.
 
+## Unreleased
+
+- **An approval typed in OpenClaw's chat page counts.** You approve a record summary by typing the word there, such as "ok S7". The plugin now recognises you by the device OpenClaw has checked, and OpenClaw must still say that you're its owner. Before, it asked for a sender's name, which OpenClaw doesn't give for its own chat page, so the approval was ignored.
+  - **When an approval can't count, the agent is told why**, and how you can approve instead. A message sent with `openclaw agent` never approves, because an agent could run that command too.
+  - **An approval stays when OpenClaw tries again** after a lost connection to the model. Before, the second try could withdraw it.
+  - **Upgrade steps:** In a project that uses OpenClaw, run `node .openclaw/setup.mjs --apply` and then `openclaw gateway restart`.
+
 ## 1.20.1 (2026-12-28)
 
 - **On Windows, OpenClaw agents are told which commands OpenClaw refuses, and what to write instead.** OpenClaw refuses two commands in one, pipes, PowerShell's own commands, and single quotes around round brackets, before you're asked. The agents now write commit messages in double quotes, and a hint about a command names one that works. Before, they were taught forms that OpenClaw refuses and spent time and context on trying others.
