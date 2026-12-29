@@ -2,7 +2,7 @@
 
 Each entry lists what changed. **Upgrade steps** at the end of an entry cover both framework fixes and app-owned file updates (AGENTS.md, TASKS.md, product/brief.md), so every project reaches the same capability level after upgrading. Onboarding carries them out; the fast upgrade mode runs only these steps, and the full mode also re-checks everything as if newly installed.
 
-## Unreleased
+## 1.20.2 (2026-12-29)
 
 - **An approval typed in OpenClaw's chat page counts.** You approve a record summary by typing the word there, such as "ok S7". The plugin now recognises you by the device OpenClaw has checked, and OpenClaw must still say that you're its owner. Before, it asked for a sender's name, which OpenClaw doesn't give for its own chat page, so the approval was ignored.
   - **When an approval can't count, the agent is told why**, and how you can approve instead. A message sent with `openclaw agent` never approves, because an agent could run that command too.
