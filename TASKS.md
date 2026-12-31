@@ -4,9 +4,16 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T71 · B50 · R1
+**Next IDs:** T72 · B50 · R1
 
 ## Queue
+
+### T71 · The setup check warns when a slow local model has too little time to summarise a long conversation · done · S · agent
+- Depends on: -
+- Touches: framework/.openclaw/openclaw.mjs, framework/.openclaw/doctor.mjs, framework/.openclaw/setup.mjs, tests/openclaw-scripts.mjs, ONBOARDING.md, CHANGELOG.md, TASKS.md
+- Done when: when a model the project's agents use is served on the user's own computer or network and OpenClaw's time limit for summarising is at its default or lower, the doctor warns that a long conversation can stop without a message, and names the setting and a higher value (test) · onboarding offers to raise it, shows the change first and makes it only on the user's yes (test) · a model in the cloud, or a limit already raised, gives no warning (test) · the selftest passes (check)
+- Brief: (none)
+- Source: Director-Driven-Development T417
 
 ### B49 · An approval typed in OpenClaw's own chat page is never recorded · done · S · agent · high
 - Touches: framework/.openclaw/plugin/core.js, tests/openclaw-plugin.mjs, CHANGELOG.md, TASKS.md

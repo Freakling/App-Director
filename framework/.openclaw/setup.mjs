@@ -11,18 +11,21 @@
 // get the folders of the programs the workflow and the app's stack need. Agents and settings it doesn't name stay as they are.
 // --also <name,name> looks for more programs the app uses.
 // --model <provider/model> gives the four agents this model; without it each keeps the one it has, or OpenClaw's default.
+// --summary-seconds <n> also raises the time OpenClaw waits for a model that is summarising a long conversation. OpenClaw has
+// one such setting for all agents, so it changes only when you ask for it here.
 // --openclaw <openclaw.mjs> names the program when `openclaw` isn't on the PATH.
 import fs from "node:fs";
 import path from "node:path";
-import { ROOT, WORKSPACE_FILES, commandLine, inside, json, openclaw, options, slash, stateDir } from "./openclaw.mjs";
+import { ROOT, WORKSPACE_FILES, commandLine, inside, json, openclaw, options, slash, stateDir, SUMMARY_LIMIT, SUMMARY_SECONDS, slowSummaries } from "./openclaw.mjs";
 import { agentId, expandHome } from "./plugin/core.js";
 import { findPrograms } from "./programs.mjs";
 
-const opt = options(["agent", "openclaw", "also", "model"], ["apply", "workspaces"]);
+const opt = options(["agent", "openclaw", "also", "model", "summary-seconds"], ["apply", "workspaces"]);
 const run = (args, timeout) => openclaw(args, { program: opt.openclaw, timeout });
 const stop = (text) => { console.error(`setup: ${text}`); process.exit(1); };
 
 if (opt.model && !/^[^\s/]+\/\S+$/.test(opt.model)) stop(`"${opt.model}" isn't a model's name: write <provider>/<model>, as openclaw models list prints it.`);
+if (opt["summary-seconds"] && !/^[1-9]\d{1,4}$/.test(opt["summary-seconds"])) stop(`--summary-seconds takes a number of seconds, such as ${SUMMARY_SECONDS}.`);
 if (!run(["--version"]).ok) stop("openclaw didn't start. Install it, or name it with --openclaw <path to openclaw.mjs>.");
 const got = run(["config", "get", "agents", "--json"]);
 // A config OpenClaw can't read says nothing about the agents there are, so nothing is planned from it.
@@ -101,6 +104,7 @@ const reads = ["read", "ls", "exec", "process", "view_image", "pdf"];
 const patch = {
   agents: {
     ...(agents.ownership ? {} : { ownership: "explicit" }),
+    ...(opt["summary-seconds"] ? { defaults: { compaction: { timeoutSeconds: Number(opt["summary-seconds"]) } } } : {}),
     entries: {
       [keyOf(id)]: { ...base(id), tools: asks, subagents: { allowAgents: [...new Set([...(entryOf(id)?.subagents?.allowAgents ?? []), ...roles])] } },
       [keyOf(roles[0])]: { ...base(roles[0]), tools: asks },
@@ -125,6 +129,10 @@ console.log("The programs these agents use, and where they are on this machine:\
 for (const p of found) console.log(`  ${p.name}: ${p.file ? slash(p.file) : `${p.optional ? "not found, and optional" : "NOT FOUND, and needed: install it, then run this again"} (${p.get})`}`);
 console.log("\nOpenClaw may not know all these folders, so the config change names them for these agents (pathPrepend).\n");
 console.log(`The config change, in ${slash(path.relative(ROOT, file))}:\n${JSON.stringify(patch, null, 2)}\n`);
+const primary = (m) => (typeof m === "string" ? m : m?.primary);
+const slow = slowSummaries([id, ...roles].map((n) => opt.model ?? primary(entryOf(n)?.model) ?? primary(agents.defaults?.model)), agents, run);
+if (opt["summary-seconds"]) console.log(`${SUMMARY_LIMIT} becomes ${opt["summary-seconds"]} (it is ${slow.seconds}): the seconds OpenClaw waits for output while a model summarises a long conversation. It holds for all your agents, not only these four.\n`);
+else if (slow.models.length) console.log(`${slow.models.join(", ")} runs on your own machine or network. OpenClaw gives up on summarising a full conversation after ${slow.seconds} seconds without output, and the agent can then go silent, with no message. To give a slow model more time, add --summary-seconds ${SUMMARY_SECONDS}: it raises ${SUMMARY_LIMIT} for all your agents, and nothing changes without it.\n`);
 if (!opt.apply) {
   console.log("Nothing is changed yet. Run these as the user OpenClaw runs as:\n");
   console.log(`  ${commandLine([".openclaw/setup.mjs", ...own], "node")}`);

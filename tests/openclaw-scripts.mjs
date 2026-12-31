@@ -28,6 +28,7 @@ const c = JSON.parse(fs.readFileSync(C, "utf8"));
 const merge = (x, y) => { for (const k in y) x[k] = y[k] && typeof y[k] === "object" && !Array.isArray(y[k]) ? merge(x[k] ?? {}, y[k]) : y[k]; return x; };
 if (a[0] === "--version") console.log("OpenClaw 1");
 else if (c.invalid) { console.error("OpenClaw config is invalid: openclaw doctor --fix repairs it"); process.exit(1); }
+else if (a[0] === "config" && a[1] === "get" && a[2].startsWith("models.providers.")) { const u = c.urls?.[a[2].split(".")[2]]; if (!u) { console.log("Config path is valid but unset"); process.exit(1); } console.log(JSON.stringify(u)); }
 else if (a[0] === "config" && a[1] === "get") { console.log("a warning line"); console.log(JSON.stringify(c[a[2]] ?? {}, null, 1)); }
 else if (a[0] === "config" && a[1] === "patch") { if (c.broken) { console.error("invalid config"); process.exit(1); } if (!a.includes("--dry-run")) fs.writeFileSync(C, JSON.stringify(merge(c, JSON.parse(fs.readFileSync(a[3], "utf8"))))); }
 else if (a[0] === "plugins" && a[1] === "list") console.log(JSON.stringify({ plugins: fs.existsSync(H + "/extensions/app-director") ? [{ id: "app-director", enabled: !c.off, status: "loaded", rootDir: H + "/extensions/app-director" }] : [] }));
@@ -207,6 +208,33 @@ check("a contextTokens that is enough for the work, but below the window, is sai
 start({ ...now(), tokens: 102400 });
 r = doctor();
 check("and two equal numbers aren't", !r.out.includes("  context: "), r);
+
+// The time OpenClaw gives a model to summarise a long conversation
+const asSet = now(), LIMIT = "agents.defaults.compaction.timeoutSeconds";
+const withLimit = (url, seconds) => { const c = structuredClone(asSet); if (url) c.urls = { good: url }; if (seconds) c.agents.defaults = { ...c.agents.defaults, compaction: { timeoutSeconds: seconds } }; start(c); };
+for (const url of ["http://127.0.0.1:8080/v1", "http://192.168.1.20:11434", "http://172.20.0.5/v1", "http://100.86.1.2:8080/v1", "http://gpu:8080/v1", "http://gpu.local/v1", "http://[::1]:8080/v1"]) {
+  withLimit(url); r = script("doctor.mjs");
+  check(`a model at ${url} gets a warning about long conversations`, says(r, "WARN  long conversations: good/one .*180 seconds") && r.out.includes(LIMIT) && r.out.includes("--summary-seconds 900"), r);
+}
+for (const url of ["https://api.example.com/v1", "http://172.40.0.5/v1", "http://100.20.1.2/v1", ""]) {
+  withLimit(url); r = script("doctor.mjs");
+  check(`a model at ${url || "no address"} gets none`, !r.out.includes("long conversations"), r);
+}
+withLimit("http://127.0.0.1:8080/v1", 60); r = script("doctor.mjs");
+check("a limit below the default is named", says(r, "WARN  long conversations: good/one .*60 seconds"), r);
+withLimit("http://127.0.0.1:8080/v1", 600); r = script("doctor.mjs");
+check("a limit already raised gives no warning", !r.out.includes("long conversations"), r);
+withLimit("http://127.0.0.1:8080/v1"); r = script("setup.mjs", "--model", "good/one", "--apply");
+check("setup offers to raise it, and leaves it alone without a yes", r.code === 0 && r.out.includes("--summary-seconds 900") && !now().agents.defaults?.compaction, r);
+withLimit("http://127.0.0.1:8080/v1"); r = script("setup.mjs", "--model", "good/one", "--summary-seconds", "900");
+check("setup shows the change, for all agents, and makes none", r.code === 0 && r.out.includes(`${LIMIT} becomes 900 (it is 180)`) && r.out.includes("all your agents") && !now().agents.defaults?.compaction, r);
+r = script("setup.mjs", "--model", "good/one", "--summary-seconds", "900", "--apply");
+check("and makes it with --apply", r.code === 0 && now().agents.defaults?.compaction?.timeoutSeconds === 900, r);
+check("a number of seconds that isn't one is refused", script("setup.mjs", "--summary-seconds", "long").code === 1, "");
+withLimit("https://api.example.com/v1"); r = script("setup.mjs", "--model", "good/one");
+check("setup says nothing about it for a model in the cloud", r.code === 0 && !r.out.includes("summary-seconds"), r);
+check("neither script reads a provider's other settings", !/config get models(\.providers(\.[\w-]+)?)? /.test(fs.readFileSync(calls, "utf8")), "");
+start(asSet);
 const c1 = now(); delete c1.window; delete c1.tokens; c1.agents.defaults.model.primary = "bad/two"; start(c1);
 r = doctor("--models");
 check("one that doesn't fails, with what it missed", r.code === 1 && says(r, 'FAIL  model: bad/two failed "does the next task"') && r.out.includes("asked before committing") && r.out.includes("--build-anyway bad/two"), r);
