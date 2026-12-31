@@ -38,6 +38,12 @@ expect_output() { # <what> <pattern> <output>
 expect_no_output() { # <what> <pattern> <output>
   if [ -n "$3" ] && grep -qE -- "$2" <<< "$3"; then bad "$1 (unexpected /$2/)" "$3"; else ok "$1"; fi
 }
+expect_line() { # <what> <extended regex> <output>
+  if printf '%s\n' "$3" | grep -qE -- "$2"; then ok "$1"; else bad "$1 (no line matches /$2/)" "$3"; fi
+}
+expect_no_line() { # <what> <extended regex> <output>
+  if printf '%s\n' "$3" | grep -qE -- "$2"; then bad "$1 (a line matches /$2/)" "$3"; else ok "$1"; fi
+}
 git_q() { git -c user.name=selftest -c user.email=selftest@localhost "$@"; }
 hash_of() { git hash-object --stdin < "$1"; }
 finish() {

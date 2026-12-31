@@ -4,9 +4,15 @@ This is App Director's own work queue, for developing the framework itself. It i
 
 Item format: `framework/.app-director/tasks.md`. Queue order is priority; reorder by moving items.
 
-**Next IDs:** T72 · B50 · R1
+**Next IDs:** T72 · B51 · R1
 
 ## Queue
+
+### B50 · Twelve checks of the self-test never run · done · XS · agent · med
+- Touches: selftest.sh, TASKS.md
+- Repro: run `bash selftest.sh` and read its output → expected: every check runs and is counted / actual: twelve checks of the approvals print "expect_line: command not found" or the same for expect_no_line, and aren't counted, and the run still ends with 0 failed
+- Brief: (none)
+- Source: Director-Driven-Development B127
 
 ### T71 · The setup check warns when a slow local model has too little time to summarise a long conversation · done · S · agent
 - Depends on: -
