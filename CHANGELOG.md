@@ -2,6 +2,11 @@
 
 Each entry lists what changed. **Upgrade steps** at the end of an entry cover both framework fixes and app-owned file updates (AGENTS.md, TASKS.md, product/brief.md), so every project reaches the same capability level after upgrading. Onboarding carries them out; the fast upgrade mode runs only these steps, and the full mode also re-checks everything as if newly installed.
 
+## 1.20.3 (2026-12-31)
+
+- **OpenClaw with a local model: you're told when a long conversation may go silent.** OpenClaw summarises a conversation that gets long, and gives up when the model writes nothing for 180 seconds. A slow model on your own machine can need longer than that, and the agent then stops with no message in the chat. The setup and the doctor (`node .openclaw/doctor.mjs`) now say so when a model runs on your own computer or network and the limit is still that low.
+  - **Raising the limit is your choice,** because OpenClaw has one such setting for all your agents. `node .openclaw/setup.mjs --summary-seconds 900` shows the change, and `--apply` with it makes the change.
+
 ## 1.20.2 (2026-12-29)
 
 - **An approval typed in OpenClaw's chat page counts.** You approve a record summary by typing the word there, such as "ok S7". The plugin now recognises you by the device OpenClaw has checked, and OpenClaw must still say that you're its owner. Before, it asked for a sender's name, which OpenClaw doesn't give for its own chat page, so the approval was ignored.
